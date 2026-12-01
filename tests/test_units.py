@@ -220,7 +220,10 @@ def test_indeed_input_uses_country_domain():
     src = BrightDataSource("k", cfg)
     assert src.build_input("indeed", "devops", "Monterrey", "mx") == {
         "country": "MX", "domain": "mx.indeed.com", "keyword_search": "devops", "location": "Monterrey"}
-    assert src.build_input("indeed", "devops", "", "")["domain"] == "indeed.com"
+    assert src.build_input("indeed", "devops", "", "US")["domain"] == "indeed.com"
+    from lazarus.models import SourceError
+    with pytest.raises(SourceError, match="país concreto"):
+        src.build_input("indeed", "devops", "", "")
     assert all(cfg["datasets"][s].startswith("gd_") for s in ("linkedin", "indeed", "glassdoor"))
 
 

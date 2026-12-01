@@ -2,16 +2,16 @@ import streamlit as st
 
 from lazarus.documents import prep_to_docx
 from lazarus.services import CATALOG_BY_NAME, DEFAULT_STAGES, STAGE_CATALOG
-from lazarus.ui import page, render_research, show_error, task_box, watch_tasks
+from lazarus.ui import actions, chips, page, render_research, section, show_error, task_box, watch_tasks
 
-app = page("Preparar entrevista", "🎯")
+app = page("Preparar entrevista", "Elige las etapas de tu proceso y prepara cada una cuando la necesites.")
 
 if not app.active_cv():
-    st.info("Cargue su CV en **Mi CV**: la preparación se basa en su experiencia.")
+    st.info("Sube tu CV en **Mi CV**: la preparación se basa en tu experiencia.", icon=":material/description:")
     st.stop()
 
 # ------------------------------------------------------------ elegir posición
-st.subheader("¿Para qué posición se prepara?")
+section("¿Para qué posición te preparas?", "work")
 mode = st.radio("Origen", ["tracked", "list", "link"], horizontal=True, label_visibility="collapsed",
                 format_func={"tracked": "Mis favoritas y postulaciones", "list": "Todas las recomendadas",
                              "link": "Tengo el link de una posición"}.get)
@@ -20,11 +20,11 @@ job_id = st.session_state.get("interview_job")
 if mode in ("tracked", "list"):
     positions = app.positions_for_interview(only_tracked=mode == "tracked")
     if not positions:
-        st.info("Todavía no marcó favoritas ni postulaciones. Hágalo en **Vacantes recomendadas**, "
-                "o elija «Todas las recomendadas»." if mode == "tracked" else
-                "Todavía no hay posiciones. Busque empleo o use un link.")
+        st.info("Todavía no marcaste favoritas ni postulaciones. Hazlo en **Vacantes recomendadas**, "
+                "o elige «Todas las recomendadas»." if mode == "tracked" else
+                "Todavía no hay posiciones. Busca empleo o usa un link.")
         st.stop()
-    icon = {"favorito": "⭐ ", "aplicado": "✅ "}
+    icon = {"favorito": "Favorita · ", "aplicado": "Postulada · "}
     labels = {p["job_id"]: icon.get(p.get("status"), "") + (f"{p['score']} · " if p.get("score") is not None else "")
               + f"{p['title'] or 'Sin título'} · {p['company'] or '—'}" for p in positions}
     keys = list(labels)
@@ -41,19 +41,22 @@ else:
         app.worker.submit_call("Leyendo la posición", key, app.add_job_from_url, url.strip())
         st.rerun()
     if state != "done":
-        st.caption("Lazarus lee la posición, la revisa y la compara con su CV. Los links de LinkedIn usan Bright Data; "
+        st.caption("Lazarus lee la posición, la revisa y la compara con tu CV. Los links de LinkedIn usan Bright Data; "
                    "los demás, Firecrawl.")
         st.stop()
 
 st.session_state["interview_job"] = job_id
 job = app.job_detail(job_id)
-st.markdown(f"### {job['title'] or 'Posición'} · {job['company'] or ''}")
-st.link_button("Ver la posición", job["url"])
+with st.container(border=True):
+    a, b = st.columns([4, 1], vertical_alignment="center")
+    a.markdown(f"#### {job['title'] or 'Posición'}")
+    a.caption(" · ".join(x for x in (job["company"], job["location"] or job["a_country"]) if x))
+    b.link_button("Ver la posición", job["url"], icon=":material/open_in_new:", use_container_width=True)
 
 watch_tasks(app, [f"company:{job_id}"])
 
 # ---------------------------------------------------------------- empresa
-with st.expander("Sobre la empresa", expanded=False):
+with st.expander("Sobre la empresa", expanded=False, icon=":material/apartment:"):
     research = app.get_company_research(job["company"])
     state = task_box(app, f"company:{job_id}", "Investigando la empresa")
     if research:
@@ -65,16 +68,16 @@ with st.expander("Sobre la empresa", expanded=False):
             st.rerun()
 
 # --------------------------------------------------------- proceso de entrevistas
-st.subheader("Su proceso de entrevistas")
+section("Tu proceso de entrevistas", "route")
 prep = app.get_interview_prep(job_id)  # guías de versiones anteriores: se usan si existen
 if prep and "stages" not in prep:
     prep = None
 stages = app.interview_stages(job_id)
 current = [s["name"] for s in stages]
 
-with st.expander("1. ¿Qué etapas tiene su proceso?", expanded=not stages):
-    st.caption("Marque las etapas que tiene o espera tener. Pase el mouse por el ícono ⓘ para ver de qué se trata cada una. "
-               "Puede cambiarlas cuando quiera: las etapas con notas o preparación no se pierden.")
+with st.expander("1 · ¿Qué etapas tiene tu proceso?", expanded=not stages, icon=":material/checklist:"):
+    st.caption("Marca las etapas que tienes o esperas tener. Pasa el mouse por el ícono ⓘ para ver de qué se trata cada una. "
+               "Puedes cambiarlas cuando quieras: las etapas con notas o preparación no se pierden.")
     with st.form(f"stages_{job_id}"):
         options = [c["name"] for c in STAGE_CATALOG] + [n for n in current if n not in CATALOG_BY_NAME]
         cols = st.columns(3)
@@ -82,7 +85,7 @@ with st.expander("1. ¿Qué etapas tiene su proceso?", expanded=not stages):
         for i, name in enumerate(options):
             c = CATALOG_BY_NAME.get(name)
             help_text = (f"{c['interviewer']} · {c['format']}. {c['goal']}. Evalúa: {', '.join(c['evaluates'])}."
-                         if c else "Etapa agregada por usted.")
+                         if c else "Etapa que agregaste.")
             default = name in current if stages else name in DEFAULT_STAGES
             if cols[i % 3].checkbox(name, value=default, help=help_text, key=f"stg_{job_id}_{name}"):
                 chosen.append(name)
@@ -91,7 +94,7 @@ with st.expander("1. ¿Qué etapas tiene su proceso?", expanded=not stages):
             if other.strip():
                 chosen.append(other.strip())
             if not chosen:
-                st.error("Elija al menos una etapa.")
+                st.error("Elige al menos una etapa.")
             else:
                 kept = app.set_stages(job_id, chosen)
                 if kept:
@@ -115,20 +118,20 @@ st.progress(len(done) / len(stages),
             text=f"{len(done)} de {len(stages)} etapas hechas" + (f" · Sigue: {nxt['name']}" if nxt else " · ¡Proceso completo!"))
 
 with st.container(border=True):
-    st.markdown("**2. ¿Qué quiere preparar?**")
+    st.markdown("**2 · ¿Qué quieres preparar?**")
     pending = [s["name"] for s in stages if s["name"] not in busy]
     default = [n for n in ([nxt["name"]] if nxt else []) if n in pending and n not in prepared]
     to_prep = st.multiselect("Etapas para preparar", pending, default=default, label_visibility="collapsed",
                              format_func=lambda n: n + (" · ya preparada" if n in prepared else ""),
-                             placeholder="Elija una o más etapas")
-    if st.button("Preparar las elegidas", type="primary", disabled=not to_prep):
+                             placeholder="Elige una o más etapas")
+    if st.button("Preparar las elegidas", type="primary", disabled=not to_prep, icon=":material/auto_awesome:"):
         for n in to_prep:
             app.worker.submit_call(f"Preparando {n}", stage_keys[n], app.prepare_stage, job_id, n)
         st.rerun()
     st.caption("Lazarus prepara cada etapa por separado, con preguntas, consejos y preguntas para hacerle. "
-               "Usa sus notas de las etapas que ya tuvo para profundizar donde más lo necesita.")
+               "Usa tus notas de las etapas que ya tuviste para profundizar donde más lo necesitas.")
     if busy:
-        st.info("Preparando: " + ", ".join(sorted(busy)) + ". Puede seguir usando Lazarus.")
+        st.info("Preparando: " + ", ".join(sorted(busy)) + ". Puedes seguir usando Lazarus.", icon=":material/hourglass_top:")
 
 if prep and prep.get("overview"):
     st.write(prep["overview"])
@@ -136,21 +139,24 @@ if prep and prep.get("overview"):
 names = [s["name"] for s in stages]
 def _mark(n):
     s = next(x for x in stages if x["name"] == n)
-    return ("✅ " if s["status"] == "hecha" else "⏳ " if n in busy else "📝 " if n in prepared else "") + n
+    return (":green[:material/check_circle:] " if s["status"] == "hecha" else ":material/hourglass_top: " if n in busy
+            else ":orange[:material/edit_note:] " if n in prepared else ":gray[:material/radio_button_unchecked:] ") + n
 stage_name = st.radio("Etapa", names, index=names.index(nxt["name"]) if nxt else 0, horizontal=True, format_func=_mark)
 stage = next(s for s in stages if s["name"] == stage_name)
 plan = stage["plan"] or {}
 
 with st.container(border=True):
     if plan:
-        st.markdown(f"**Quién:** {plan['interviewer']} · **Formato:** {plan['format']}")
-        st.markdown(f"**Objetivo:** {plan['goal']}")
+        st.markdown(f"#### {stage_name}")
+        st.markdown(f":material/person: {plan['interviewer']} · :material/schedule: {plan['format']}  \n"
+                    f":material/flag: {plan['goal']}")
         if plan.get("evaluates"):
-            st.markdown("**Qué evalúan:** " + ", ".join(plan["evaluates"]))
+            st.markdown("**Qué evalúan:** " + chips(plan["evaluates"], "gray"))
     else:
-        st.caption("Etapa agregada por usted.")
+        st.markdown(f"#### {stage_name}")
+        st.caption("Etapa que agregaste.")
 
-    tab_prep, tab_notes, tab_practice = st.tabs(["Preparación", "Mis notas de esta etapa", "Practicar"])
+    tab_prep, tab_notes, tab_practice = st.tabs([":material/menu_book: Preparación", ":material/edit_note: Mis notas", ":material/record_voice_over: Practicar"])
     with tab_prep:
         deep = stage["deep"]
         key = f"stage:{job_id}:{stage_name}"
@@ -159,7 +165,8 @@ with st.container(border=True):
             if stage_name not in prepared:
                 st.info("Esta etapa todavía no está preparada.")
             if st.button("Volver a preparar" if stage_name in prepared else "Preparar esta etapa",
-                         key=f"deep_{stage_name}", type="secondary" if stage_name in prepared else "primary"):
+                         key=f"deep_{stage_name}", type="secondary" if stage_name in prepared else "primary",
+                         icon=":material/refresh:" if stage_name in prepared else ":material/auto_awesome:"):
                 app.worker.submit_call(f"Preparando {stage_name}", key, app.prepare_stage, job_id, stage_name)
                 st.rerun()
         if deep:
@@ -183,7 +190,7 @@ with st.container(border=True):
             status = st.radio("Estado", ["pendiente", "hecha"], horizontal=True,
                               index=1 if stage["status"] == "hecha" else 0,
                               format_func=lambda x: "Todavía no la tuve" if x == "pendiente" else "Ya la tuve")
-            notes = st.text_area("Qué le preguntaron, cómo le fue, qué quedó pendiente", stage["notes"], height=150)
+            notes = st.text_area("Qué te preguntaron, cómo te fue, qué quedó pendiente", stage["notes"], height=150)
             if st.form_submit_button("Guardar"):
                 app.save_stage(job_id, stage_name, status, notes)
                 st.rerun()
@@ -192,11 +199,11 @@ with st.container(border=True):
     with tab_practice:
         qs = [q["question"] for q in ((stage["deep"] or {}).get("questions") or plan.get("questions", []))]
         if not qs:
-            st.info("Prepare esta etapa para tener preguntas para practicar.")
+            st.info("Prepara esta etapa para tener preguntas para practicar.", icon=":material/info:")
         else:
             question = st.selectbox("Pregunta", qs, key=f"pq_{stage_name}")
-            answer = st.text_area("Su respuesta", height=180, key=f"pa_{stage_name}",
-                                  placeholder="Responda como lo haría en la entrevista.")
+            answer = st.text_area("Tu respuesta", height=180, key=f"pa_{stage_name}",
+                                  placeholder="Responde como lo harías en la entrevista.")
             if st.button("Evaluar mi respuesta", disabled=not answer.strip(), key=f"pe_{stage_name}"):
                 with st.spinner("Evaluando..."):
                     try:
@@ -211,10 +218,10 @@ with st.container(border=True):
                     st.markdown("**Lo que estuvo bien**\n" + "\n".join(f"- {x}" for x in f["strengths"]))
                 if f.get("improvements"):
                     st.markdown("**Para mejorar**\n" + "\n".join(f"- {x}" for x in f["improvements"]))
-                st.markdown("**Una versión mejorada de su respuesta**")
+                st.markdown("**Una versión mejorada de tu respuesta**")
                 st.info(f.get("improved_answer", ""))
 
-st.download_button("Descargar la preparación en Word", prep_to_docx(prep, f"{job['title']} · {job['company'] or ''}", stages),
+st.download_button("Descargar la preparación en Word", icon=":material/download:", data=prep_to_docx(prep, f"{job['title']} · {job['company'] or ''}", stages),
                    file_name=f"Entrevistas_{(job['company'] or 'posicion').replace(' ', '_')}.docx",
                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
 

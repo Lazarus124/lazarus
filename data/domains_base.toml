@@ -44,3 +44,49 @@ country = "BR"
 [[domain]]
 host = "getonbrd.com"
 country = ""
+kind = "specialist"
+sector = "technology"
+
+# Consultoras: portales públicos de vacantes, no formularios para subir el CV.
+[[domain]]
+host = "talento.manpower.com.ar"
+country = "AR"
+kind = "agency"
+[[domain]]
+host = "talento.manpower.com.mx"
+country = "MX"
+kind = "agency"
+[[domain]]
+host = "randstad.com.ar"
+country = "AR"
+kind = "agency"
+[[domain]]
+host = "empleo.adecco.com.ar"
+country = "AR"
+kind = "agency"
+[[domain]]
+host = "manpowerchile.zohorecruit.com"
+country = "CL"
+kind = "agency"
+
+# Gubernamentales: solo se consultan si el usuario los incluye en esa búsqueda.
+[[domain]]
+host = "portalempleo.gob.ar"
+country = "AR"
+kind = "government"
+[[domain]]
+host = "empleo.gob.mx"
+country = "MX"
+kind = "government"
+[[domain]]
+host = "buscadordeempleo.gov.co"
+country = "CO"
+kind = "government"
+[[domain]]
+host = "bne.cl"
+country = "CL"
+kind = "government"
+[[domain]]
+host = "bne.gob.cl"
+country = "CL"
+kind = "government"

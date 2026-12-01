@@ -54,6 +54,14 @@ class Worker:
     def submit_search(self, **params) -> str:
         return self._submit(Task("search", params, stage="En espera para buscar"))
 
+    def submit_resume(self, search_id: int, source: str) -> str:
+        with self._lock:
+            for task in self.tasks.values():
+                if task.active and task.kind == "resume" and task.search_id == search_id and task.params.get("source") == source:
+                    return task.id
+        return self._submit(Task("resume", {"search_id": search_id, "source": source}, search_id=search_id,
+                                 stage="En espera para recuperar resultados"))
+
     def submit_analysis(self, search_id: int) -> str | None:
         """Encola la revisión de una búsqueda si no hay otra tarea activa para ella."""
         with self._lock:
@@ -116,7 +124,7 @@ class Worker:
             task = self.q.get()
             task.status = "running"
             try:
-                if task.kind == "search":
+                if task.kind in ("search", "resume"):
                     self._run_search(task)
                 elif task.kind == "call":
                     task.result = task.fn(*task.args)
@@ -133,8 +141,9 @@ class Worker:
                 task.finished = time.time()
 
     def _run_search(self, task: Task) -> None:
-        task.stage = "Buscando ofertas"
-        res = self.app.search(**task.params)
+        task.stage = "Consultando resultados pendientes" if task.kind == "resume" else "Buscando ofertas"
+        res = (self.app.resume_search_source(**task.params) if task.kind == "resume"
+               else self.app.search(**task.params))
         task.search_id = res["search_id"]
         task.results = res["results"]
         task.summary["reused"] = res["reused"]

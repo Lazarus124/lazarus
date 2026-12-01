@@ -15,7 +15,10 @@ y muestra qué piden las empresas. Todo corre en la computadora del usuario. La 
 | Función | Descripción |
 |---|---|
 | CV | Carga un CV en PDF o DOCX. Claude extrae skills, seniority, idiomas y roles. |
+| Corrección del perfil | Edita habilidades, puestos, idiomas, nivel y resumen sin subir el CV otra vez. Guarda el perfil y recalcula la afinidad por separado. Reconoce equivalencias como networking/redes. |
 | Búsqueda | Bright Data (LinkedIn Jobs, Indeed, Glassdoor) y Firecrawl (lista configurable de portales: Computrabajo, OCC, Bumeran, Get on Board…). Sin duplicados. |
+| Ubicación | Ciudad o región y varias zonas/localidades libres. Obligatoria en la interfaz salvo búsqueda solo remota. Opción de agregar la ubicación al texto de búsqueda. |
+| Selección de portales | Área del trabajo, prioridad para portales especializados, consultoras regionales y opción de incluir bolsas gubernamentales. |
 | Ranking | Claude analiza cada vacante. Python calcula un score de 0 a 100. Claude explica las 10 mejores. |
 | Carta | Claude escribe una carta con hechos del CV. El usuario la edita y la descarga en DOCX. |
 | Mercado | Top skills, brecha CV vs mercado, seniority, modalidad y salarios publicados. |
@@ -26,7 +29,7 @@ y muestra qué piden las empresas. Todo corre en la computadora del usuario. La 
 
 ```mermaid
 flowchart LR
-  UI[Streamlit<br/>pages/] --> SVC[lazarus/services.py]
+  UI[Streamlit<br/>views/] --> SVC[lazarus/services.py]
   SVC --> SRC[sources/<br/>Bright Data · Firecrawl]
   SVC --> CC[claude_client]
   SVC --> DB[(SQLite<br/>~/.lazarus)]
@@ -42,6 +45,50 @@ Decisiones principales:
 - **Claude sin herramientas** y en una carpeta temporal vacía. El texto de las vacantes es contenido externo.
 - **El CV solo sale hacia Claude.** Bright Data y Firecrawl solo reciben rol, ubicación y dominios.
 - **Datos fuera del repositorio** (`~/.lazarus`): base SQLite, logs y claves cifradas.
+
+### Cambios de la versión 0.7.1
+
+En **Corregir mi perfil**, **Guardar perfil** conserva los cambios sin recalcular los puntajes.
+**Recalcular afinidad** es un botón independiente que usa el último perfil guardado y no llama a la IA.
+Las vacantes muestran un aviso mientras los puntajes anteriores no estén actualizados.
+
+Indeed requiere elegir un país concreto; con «Cualquier país» queda desactivado y no envía una
+petición inválida al proveedor. Si una consulta de LinkedIn, Indeed o Glassdoor tarda más que el tiempo
+de espera local, se conserva su referencia en la base. En **Buscar empleo → Resultados en preparación**,
+**Volver a consultar resultados** recupera esa misma consulta sin volver a disparar la búsqueda.
+Los resultados se agregan a la búsqueda original y continúan con su análisis habitual.
+
+### Cambios de la versión 0.7.0
+
+En **Mi CV → Corregir mi perfil** puedes editar lo que Lazarus interpretó. El documento original
+se conserva; después de guardar puedes recalcular el ranking con el botón independiente.
+No se hace otra llamada a la IA para guardar el perfil o recalcular su afinidad.
+Al actualizar desde una versión anterior se recalculan las afinidades guardadas para aplicar las
+equivalencias de habilidades, también a las vacantes que ya estaban en la base.
+
+En **Buscar empleo**, escribe ciudad o región y, si necesitas varias alternativas, una zona o localidad
+por línea (hasta 10). Las búsquedas de la interfaz que incluyen presencial o híbrido exigen una ubicación
+y solo muestran ofertas con una coincidencia de ubicación confirmada; las remotas no necesitan
+coincidir con una ciudad. Si escribes zonas, se filtra por esas zonas y la ciudad se usa como contexto
+de la consulta. La comparación es por nombres completos, sin geocodificación: «Zona Norte» no incluye
+automáticamente cada municipio. Puedes escribir los municipios concretos como alternativas.
+Las búsquedas antiguas conservan su alcance original.
+
+El área **Tecnología** consulta primero Get on Board y después los portales generales, con un límite
+compartido de páginas por ubicación. Las otras áreas usan portales generales y los especializados
+que agregues para esa área. Puedes agregar portales indicando país, tipo y área.
+Cada zona genera consultas adicionales; el consumo estimado contempla zonas y prioridad de portales.
+
+Se agregaron [Manpower Argentina](https://talento.manpower.com.ar/vacantes),
+[Manpower México](https://talento.manpower.com.mx/vacantes),
+[Manpower Chile](https://manpowerchile.zohorecruit.com/jobs/Manpowergroup),
+[Randstad Argentina](https://www.randstad.com.ar/trabajos/) y
+[Adecco Argentina](https://empleo.adecco.com.ar/).
+Los portales gubernamentales se incluyen solo si activas esa opción: [Portal Empleo de Argentina](https://portalempleo.gob.ar/home),
+[Portal del Empleo de México](https://www.empleo.gob.mx/ocupate.do),
+[Buscador de Empleo de Colombia](https://buscadordeempleo.gov.co/) y
+[Bolsa Nacional de Empleo de Chile](https://www.bne.cl/ofertas).
+Se buscan únicamente páginas públicas e indexadas; una oferta detrás de un inicio de sesión no se puede leer.
 
 ## Instalar en Windows
 
@@ -77,10 +124,43 @@ installer/build.sh
 El script descarga Python 3.12 para Windows (python-build-standalone), instala las librerías `win_amd64`,
 comprime la app y genera `dist/Lazarus-Setup-<versión>.exe`.
 
+### Firmar el instalador para distribuirlo
+
+Después del build, desde PowerShell en Windows, usa `installer/sign.ps1`. Requiere SignTool
+(Windows SDK) y un certificado de firma de código emitido por una autoridad confiable, con su
+clave accesible mediante el token o servicio del proveedor en el almacén Personal de Windows.
+No requiere exportar la clave privada ni guardar contraseñas en el repositorio.
+
+```powershell
+# Ver los certificados de firma disponibles y sus huellas públicas.
+Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Select-Object Subject, Thumbprint, NotAfter
+
+# Reemplaza la huella por la del certificado contratado.
+.\installer\sign.ps1 -Installer .\dist\Lazarus-Setup-0.6.0.exe -CertificateThumbprint 'HUELLA_DEL_CERTIFICADO'
+
+# Verificar un instalador recibido o preparado para publicar.
+.\installer\sign.ps1 -Installer .\dist\signed\Lazarus-Setup-0.6.0.exe -VerifyOnly
+```
+
+El script firma una copia con SHA-256 y sello de tiempo RFC 3161, verifica su firma y genera
+`dist/signed/Lazarus-Setup-<versión>.exe` con un archivo `.sha256`. Solo ese `.exe` verificado se
+publica; el original queda disponible para pruebas. Si falla la firma o la verificación, no se
+genera el instalador final. No se reemplazan archivos de salida existentes.
+
+Usa `-CertificateStore LocalMachine` si el proveedor instaló el certificado para el equipo,
+o `-SignToolPath` para seleccionar otra instalación de SignTool. Los servicios de firma en la
+nube que no exponen el certificado al almacén de Windows necesitan su integración específica.
+
+Mantén la misma identidad de editor en cada versión. Firmar permite acumular reputación,
+pero SmartScreen todavía puede advertir sobre versiones nuevas. No hace falta comprar un
+certificado EV solo por SmartScreen ni crear un certificado autofirmado para distribución pública.
+Consulta las [opciones de firma de Microsoft](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/code-signing-options)
+y la [documentación de SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool).
+
 ## Estructura
 
 ```
-app.py, pages/            UI de Streamlit (sin lógica de negocio)
+app.py, views/            UI de Streamlit (sin lógica de negocio)
 launcher.py               lanzador de Windows (una instancia, solo 127.0.0.1)
 lazarus/services.py       casos de uso que llama la UI
 lazarus/claude_client.py  única puerta a claude -p (prompts/ y schemas/)

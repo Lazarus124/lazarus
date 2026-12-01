@@ -4,10 +4,11 @@ import streamlit as st
 
 from lazarus.services import SOURCE_LABELS
 from lazarus.documents import cv_to_docx
-from lazarus.ui import (EMPLOYMENT, FRESHNESS, LEVEL_LABELS, MODALITY, SENIORITY, TRACK_LABELS, age_label, open_folder, page,
-                        tracking_buttons, render_research, show_error, task_box, watch_tasks)
+from lazarus.ui import (FRESHNESS, LEVEL_LABELS, MODALITY, SENIORITY, TRACK_LABELS, actions, age_label, chips,
+                        open_folder, page, render_research, section, show_error, stats, task_box, tracking_buttons,
+                        watch_tasks)
 
-app = page("Vacantes recomendadas", "⭐")
+app = page("Vacantes recomendadas", "Las posiciones de tus búsquedas, ordenadas por afinidad con tu CV.")
 
 
 def where(source: str) -> str:
@@ -15,12 +16,15 @@ def where(source: str) -> str:
 
 
 if not app.active_cv():
-    st.info("Cargue su CV en **Mi CV** para ver qué ofertas le convienen.")
+    st.info("Sube tu CV en **Mi CV** para ver qué posiciones te convienen.", icon=":material/description:")
     st.stop()
+
+if app.get_setting(f"cv_affinity_pending.{app.active_cv()['id']}") == "1":
+    st.info("Guardaste cambios en tu perfil. Para actualizar estos puntajes, usa «Recalcular afinidad» en Mi CV.")
 
 searches = app.searches()
 if not searches:
-    st.info("Todavía no buscó empleo. Vaya a **Buscar empleo**.")
+    st.info("Todavía no buscaste empleo. Empieza en **Buscar empleo**.", icon=":material/search:")
     st.stop()
 
 def _work_label(s: dict) -> str:
@@ -29,12 +33,13 @@ def _work_label(s: dict) -> str:
     return (" · " + ", ".join(parts)) if parts else ""
 
 
-labels = {s["id"]: f"{s['keyword']}{_work_label(s)}{' · ' + SENIORITY.get(s['level'], '') if s.get('level') else ''} · {s['location'] or ''} {s['country'] or ''} · {s['jobs']} ofertas · {s['created_at'][:16]}"
+labels = {s["id"]: f"{s['keyword']}{_work_label(s)}{' · ' + SENIORITY.get(s['level'], '') if s.get('level') else ''} · {s['location'] or ''} {s['country'] or ''} · {s['jobs']} ofertas · {s['created_at'][8:10]}/{s['created_at'][5:7]} {s['created_at'][11:16]}"
           for s in searches}
 labels = {None: "Todas las búsquedas", **labels}
 default = st.session_state.get("search_id", searches[0]["id"])
 keys = list(labels)
-sid = st.selectbox("Búsqueda", keys, index=keys.index(default) if default in keys else 1, format_func=labels.get)
+top_l, top_r = st.columns([4, 1], vertical_alignment="bottom")
+sid = top_l.selectbox("Búsqueda", keys, index=keys.index(default) if default in keys else 1, format_func=labels.get)
 
 @st.fragment(run_every=3)
 def review_status(search_id: int) -> None:
@@ -67,9 +72,9 @@ if sid:
 
 search = next((s for s in searches if s["id"] == sid), None)
 if sid:
-    st.download_button("Descargar informe de esta búsqueda", app.export_search(sid),
-                       file_name=f"lazarus_busqueda_{sid}.zip", mime="application/zip",
-                       help="Archivo para enviar a soporte: qué se buscó, en qué fuentes, qué llegó y los errores.")
+    top_r.download_button("Informe", app.export_search(sid), icon=":material/download:", use_container_width=True,
+                          file_name=f"lazarus_busqueda_{sid}.zip", mime="application/zip",
+                          help="Descarga un informe de esta búsqueda para soporte: qué se buscó, en qué fuentes, qué llegó y los errores.")
 import json
 
 from lazarus.normalize import FRESHNESS_DAYS
@@ -77,6 +82,7 @@ from lazarus.normalize import FRESHNESS_DAYS
 s_mod = json.loads((search or {}).get("modalities") or "[]")
 WORK = {"remote": "Remoto", "hybrid": "Híbrido", "onsite": "Presencial"}
 with st.expander("Filtros", icon=":material/tune:"):
+    min_score = st.slider("Afinidad mínima", 0, 100, 0, 5, help="Qué tan bien encaja la posición con tu CV, de 0 a 100.")
     c1, c2 = st.columns(2)
     mods = c1.multiselect("Modalidad", list(WORK), default=s_mod, format_func=WORK.get, key=f"mods_{sid}",
                           placeholder="Todas")
@@ -97,7 +103,7 @@ with st.expander("Filtros", icon=":material/tune:"):
     if search and search.get("level"):
         my_level = c2.toggle(f"Solo posiciones para mi nivel ({LEVEL_LABELS.get(search['level'], search['level'])})",
                              value=True, help="Oculta las posiciones de un nivel superior o que piden más años de "
-                                              "experiencia que su CV.")
+                                              "experiencia que tu CV.")
     c1, c2 = st.columns(2)
     show_closed = c1.toggle("Incluir posiciones cerradas", value=False,
                             help="Las que ya no reciben postulaciones (según la página o una verificación).")
@@ -107,44 +113,47 @@ rows = app.ranking(sid, other_countries=others, my_level_only=my_level,
                    include_closed=show_closed, include_hidden=show_hidden,
                    modalities=mods or [], part_time_only=pt, include_unknown_modality=unknown_mod)
 if not rows:
-    st.info("Esta búsqueda todavía no tiene ofertas revisadas.")
+    st.info("Esta búsqueda todavía no tiene posiciones revisadas con estos filtros.", icon=":material/filter_alt_off:")
     st.stop()
 
-min_score = st.slider("Afinidad mínima", 0, 100, 0, 5, help="Qué tan bien encaja la oferta con su CV, de 0 a 100.")
 rows = [r for r in rows if r["score"] >= min_score]
 
 table = pd.DataFrame([{
     "Afinidad": r["score"], "Puesto": r["title"], "Empresa": r["company"], "Ubicación": r["location"] or r["country"],
-    "Modalidad": MODALITY.get(r["modality"], "Sin dato"), "Jornada": EMPLOYMENT.get(r.get("employment_type"), "Sin dato"), "Nivel": SENIORITY.get(r["seniority"], "Sin dato"),
+    "Modalidad": MODALITY.get(r["modality"], "Sin dato") + (" · Part time" if r.get("employment_type") == "part_time" else ""),
+    "Nivel": SENIORITY.get(r["seniority"], "Sin dato"),
     "Publicada": age_label(r.get("posted_on")),
-    "Estado": ("🔒 Cerrada · " if r.get("closed") else "") + TRACK_LABELS.get(r.get("tracking"), ""),
-    "Publicada en": where(r["source"]), "Enlace": r["url"],
+    "Estado": " · ".join(x for x in ("Cerrada" if r.get("closed") else "", TRACK_LABELS.get(r.get("tracking"), "")) if x),
+    "Enlace": r["url"],
 } for r in rows])
+st.caption(f"{len(rows)} posiciones")
 st.dataframe(table, hide_index=True, use_container_width=True,
-             column_config={"Afinidad": st.column_config.ProgressColumn("Afinidad", min_value=0, max_value=100, format="%d"),
-                            "Enlace": st.column_config.LinkColumn("Oferta", display_text="Ver oferta")})
+             column_config={"Afinidad": st.column_config.ProgressColumn("Afinidad", min_value=0, max_value=100, format="%d", width="small"),
+                            "Puesto": st.column_config.TextColumn(width="medium"),
+                            "Enlace": st.column_config.LinkColumn("Posición", display_text="Abrir", width="small")})
 
-st.subheader("Por qué le recomendamos cada posición")
+section("Por qué te recomendamos cada posición", "lightbulb")
 watch_tasks(app, [k for r in rows[:30] for k in (f"company:{r['job_id']}", f"cv:{r['job_id']}", f"verify:{r['job_id']}")])
 
 for r in rows[:30]:
     b = r["breakdown"]
     jid = r["job_id"]
-    with st.expander(f"{r['score']} · {r['title']} · {r['company'] or '—'}"):
-        c1, c2, c3, c4 = st.columns(4)
-        c1.metric("Requisitos que cumple", f"{b['required']:.0f} de 60")
-        c2.metric("Deseables que cumple", f"{b['nice']:.0f} de 15")
-        c3.metric("Nivel de experiencia", f"{b['seniority']} de 15")
-        c4.metric("Ubicación", f"{b['location']} de 10")
+    flag = " · Cerrada" if r.get("closed") else ""
+    with st.expander(f"**{r['score']}** · {r['title']} · {r['company'] or '—'}{flag}",
+                     icon=":material/star:" if r.get("tracking") == "favorito" else ":material/work:"):
+        st.caption(" · ".join(x for x in (r["location"] or r["country"], MODALITY.get(r["modality"], ""),
+                                          age_label(r.get("posted_on")), f"Publicada en {where(r['source'])}") if x))
+        stats([("Requisitos", f"{b['required']:.0f} de 60"), ("Deseables", f"{b['nice']:.0f} de 15"),
+               ("Nivel de experiencia", f"{b['seniority']} de 15"), ("Ubicación", f"{b['location']} de 10")])
         if not b.get("required_listed"):
             st.caption("La posición no detalla requisitos: se usó un valor medio.")
-        st.markdown("**Usted cumple:** " + (", ".join(f"`{s}`" for s in b["skills_matched"]) or "—"))
-        st.markdown("**Le falta:** " + (", ".join(f"`{s}`" for s in b["skills_missing_required"]) or "—"))
+        st.markdown("**Cumples:** " + chips(b["skills_matched"], "green"))
+        st.markdown("**Te falta:** " + chips(b["skills_missing_required"], "red"))
         if r["reasons"]:
-            st.markdown("**Por qué le conviene**\n" + "\n".join(f"- {x}" for x in r["reasons"]["reasons"]))
+            st.markdown("**Por qué te conviene**\n" + "\n".join(f"- {x}" for x in r["reasons"]["reasons"]))
             if r["reasons"]["risks"]:
                 st.markdown("**A tener en cuenta**\n" + "\n".join(f"- {x}" for x in r["reasons"]["risks"]))
-        elif st.button("Explicar por qué", key=f"exp{r['match_id']}"):
+        elif st.button("Explicar por qué", key=f"exp{r['match_id']}", icon=":material/auto_awesome:"):
             try:
                 app.explain([r["match_id"]])
                 st.rerun()
@@ -157,8 +166,8 @@ for r in rows[:30]:
             st.success("Guardé una copia para esta postulación:\n" + "\n".join(f"- {f}" for f in saved))
             if st.button("Abrir la carpeta de aplicaciones", key=f"open_{jid}"):
                 open_folder(app.applications_dir())
-        v1, v2 = st.columns([1, 3])
-        if v1.button("Verificar si sigue abierta", key=f"ver_{jid}"):
+        v1, v2 = st.columns([1, 3], vertical_alignment="center")
+        if v1.button("Verificar si sigue abierta", key=f"ver_{jid}", icon=":material/fact_check:"):
             app.worker.submit_call("Verificando posición", f"verify:{jid}", app.verify_open, jid)
             st.rerun()
         vt = app.worker.latest_for_key(f"verify:{jid}")
@@ -171,29 +180,31 @@ for r in rows[:30]:
         elif r.get("closed"):
             v2.warning("Esta posición parece cerrada.")
 
-        c1, c2, c3, c4 = st.columns(4)
-        c1.link_button("Ver la posición y postularme", r["url"], use_container_width=True)
+        st.markdown("#### Siguiente paso")
+        row = actions()
+        row.link_button("Ver la posición y postularme", r["url"], type="primary", icon=":material/open_in_new:")
         cv_busy = (t := app.worker.latest_for_key(f"cv:{jid}")) is not None and t.active
-        cv_label = "Volver a preparar el CV" if app.get_tailored_cv(jid) else "Preparar CV para esta posición"
-        if c2.button(cv_label, key=f"cvtop{jid}", use_container_width=True, disabled=cv_busy):
+        cv_label = "Volver a preparar el CV" if app.get_tailored_cv(jid) else "CV para esta posición"
+        if row.button(cv_label, key=f"cvtop{jid}", disabled=cv_busy, icon=":material/description:"):
             app.worker.submit_call("Preparando CV", f"cv:{jid}", app.tailor_cv, jid)
             st.rerun()
-        if c3.button("Escribir carta de presentación", key=f"carta{r['match_id']}", use_container_width=True):
+        if row.button("Carta de presentación", key=f"carta{r['match_id']}", icon=":material/edit_note:"):
             st.session_state["letter_match_id"] = r["match_id"]
-            st.switch_page("pages/4_Carta.py")
-        if c4.button("Preparar entrevista", key=f"int{jid}", use_container_width=True):
+            st.switch_page("views/4_Carta.py")
+        if row.button("Preparar entrevista", key=f"int{jid}", icon=":material/forum:"):
             st.session_state["interview_job"] = jid
-            st.switch_page("pages/8_Entrevista.py")
+            st.switch_page("views/8_Entrevista.py")
 
         # ---- empresa
-        st.markdown("---")
+        st.divider()
         research = app.get_company_research(r["company"])
         state = task_box(app, f"company:{jid}", f"Investigando {r['company'] or 'la empresa'}")
         if research:
             with st.container(border=True):
                 render_research(research)
         if state != "busy" and r["company"]:
-            if st.button("Actualizar investigación" if research else "Averiguar más sobre la empresa", key=f"co{jid}"):
+            if st.button("Actualizar investigación" if research else "Averiguar más sobre la empresa", key=f"co{jid}",
+                         icon=":material/apartment:"):
                 app.worker.submit_call(f"Investigando {r['company']}", f"company:{jid}", app.research_company, jid)
                 st.rerun()
         elif not r["company"]:
@@ -201,13 +212,14 @@ for r in rows[:30]:
 
         # ---- CV a medida
         tailored = app.get_tailored_cv(jid)
-        state = task_box(app, f"cv:{jid}", "Preparando su CV para esta posición")
+        state = task_box(app, f"cv:{jid}", "Preparando tu CV para esta posición")
         if tailored:
             with st.container(border=True):
-                st.markdown(f"**CV para esta posición:** {tailored.get('headline', '')}")
+                st.markdown(f"#### :material/description: CV para esta posición")
+                st.markdown(f"**{tailored.get('headline', '')}**")
                 if tailored.get("notes_for_user"):
                     st.markdown("\n".join(f"- {n}" for n in tailored["notes_for_user"]))
-                st.download_button("Descargar CV en Word", cv_to_docx(tailored), key=f"dlcv{jid}",
+                st.download_button("Descargar CV en Word", cv_to_docx(tailored), key=f"dlcv{jid}", icon=":material/download:",
                                    file_name=f"CV_{(r['company'] or 'posicion').replace(' ', '_')}.docx",
                                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
-                st.caption("Revíselo antes de enviarlo. Se arma solo con datos de su CV.")
+                st.caption("Revísalo antes de enviarlo. Se arma solo con datos de tu CV.")

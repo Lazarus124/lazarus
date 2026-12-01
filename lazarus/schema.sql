@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS search (
     modalities TEXT,            -- JSON: ["remote","hybrid","onsite"] (vacío = cualquiera)
     part_time INTEGER NOT NULL DEFAULT 0,
     level TEXT,                 -- nivel buscado: intern | junior | mid | senior | lead (vacío = cualquiera)
+    options_json TEXT NOT NULL DEFAULT '{}',  -- zonas, área, tipos de portales y alcance de la consulta
     run_id TEXT,
     created_at TEXT NOT NULL
 );
@@ -50,6 +51,13 @@ CREATE TABLE IF NOT EXISTS search_result (
     search_id INTEGER NOT NULL REFERENCES search(id),
     job_id INTEGER NOT NULL REFERENCES job(id),
     PRIMARY KEY (search_id, job_id)
+);
+CREATE TABLE IF NOT EXISTS pending_source (
+    search_id INTEGER NOT NULL REFERENCES search(id),
+    source TEXT NOT NULL,
+    snapshot_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (search_id, source, snapshot_id)
 );
 CREATE TABLE IF NOT EXISTS job_analysis (
     job_id INTEGER PRIMARY KEY REFERENCES job(id),
@@ -93,6 +101,11 @@ CREATE TABLE IF NOT EXISTS page_cache (
     markdown TEXT NOT NULL,
     fetched_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS public_source_cache (
+    cache_key TEXT PRIMARY KEY,
+    payload TEXT NOT NULL,
+    fetched_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS usage_log (
     id INTEGER PRIMARY KEY,
     service TEXT NOT NULL,      -- brightdata | firecrawl
@@ -106,7 +119,9 @@ CREATE TABLE IF NOT EXISTS domain (
     host TEXT NOT NULL UNIQUE,
     country TEXT,
     enabled INTEGER NOT NULL DEFAULT 1,
-    is_base INTEGER NOT NULL DEFAULT 0
+    is_base INTEGER NOT NULL DEFAULT 0,
+    kind TEXT NOT NULL DEFAULT 'general',   -- general | specialist | agency | government
+    sector TEXT NOT NULL DEFAULT 'general'
 );
 CREATE TABLE IF NOT EXISTS run (
     run_id TEXT PRIMARY KEY,

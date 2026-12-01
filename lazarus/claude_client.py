@@ -31,7 +31,7 @@ class ClaudeAuthError(ClaudeError):
     """La sesión de Claude Code no es válida. Reintentar no sirve."""
 
 
-AUTH_HINT = "La sesión de Claude venció. Use el botón «Iniciar sesión en Claude» y repita la acción."
+AUTH_HINT = "La sesión de Claude venció. Usa el botón «Iniciar sesión en Claude» y repite la acción."
 AUTH_MARKERS = ("authenticate", "oauth", "/login", "not logged in", "invalid api key")
 
 
@@ -115,7 +115,7 @@ class ClaudeClient:
                 last = exc
                 if long:  # reintentar duplicaría la espera sin cambiar el resultado
                     raise ClaudeError(f"Claude tardó más de {timeout // 60} minutos en responder. "
-                                      "Intente de nuevo en unos minutos.") from exc
+                                      "Intenta de nuevo en unos minutos.") from exc
             except (ClaudeError, json.JSONDecodeError, OSError) as exc:
                 last = exc
         if isinstance(last, subprocess.TimeoutExpired):
@@ -218,7 +218,7 @@ def health(binary: str = "claude", runner=subprocess.run) -> dict:
     exe = resolve_binary(binary)
     if not exe:
         return {"ok": False, "path": None, "version": None,
-                "error": "No encuentro 'claude' en el PATH. Instale Claude Code y abra una terminal nueva."}
+                "error": "No encuentro 'claude' en el PATH. Instala Claude Code y abre una terminal nueva."}
     warning = None
     if exe.lower().endswith((".cmd", ".bat")):
         warning = ("'claude' es un script .cmd. Los argumentos con comillas pueden fallar. "
@@ -262,7 +262,7 @@ class LoginProcess:
     def __init__(self, binary: str = "claude", popen=subprocess.Popen):
         exe = resolve_binary(binary)
         if not exe:
-            raise ClaudeError("No encuentro 'claude'. Instale Claude Code.")
+            raise ClaudeError("No encuentro 'claude'. Instala Claude Code.")
         self.lines: list[str] = []
         self.proc = popen([exe, "auth", "login", "--claudeai"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", **NO_WINDOW)

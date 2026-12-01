@@ -34,6 +34,23 @@ SKILL_ALIASES = {
     "microsoft excel": "excel",
     "ci/cd": "ci/cd",
     "terraform cloud": "terraform",
+    "networking": "redes",
+    "computer networking": "redes",
+    "computer networks": "redes",
+    "network fundamentals": "fundamentos de redes",
+    "redes informáticas": "redes",
+    "redes informaticas": "redes",
+    "redes de computadoras": "redes",
+    "network administration": "administración de redes",
+    "administracion de redes": "administración de redes",
+    "technical support": "soporte técnico",
+    "soporte tecnico": "soporte técnico",
+    "troubleshooting": "resolución de problemas",
+    "resolucion de problemas": "resolución de problemas",
+    "operating systems": "sistemas operativos",
+    "databases": "bases de datos",
+    "information security": "seguridad informática",
+    "seguridad informatica": "seguridad informática",
 }
 
 

@@ -44,27 +44,38 @@ class FirecrawlSource:
         )
 
     def search(self, keyword: str, location: str, hosts: list[str], known_urls: set[str], run: Run,
-               max_pages: int | None = None):
+               max_pages: int | None = None, preferred_hosts: list[str] | None = None):
         """Devuelve (jobs, créditos usados)."""
         if not hosts:
             return [], 0
         query = f"{keyword} {location}".strip()
         max_pages = max_pages or self.cfg["max_scrapes"]
         limit = min(100, max(self.cfg["search_limit"], max_pages * 2))  # más resultados para elegir páginas nuevas
-        with run.step("firecrawl.search", query=query, hosts=len(hosts)) as st:
-            try:
-                res = self.client.search(query, include_domains=hosts, limit=limit)
-            except Exception as exc:  # noqa: BLE001 - el SDK lanza varios tipos
-                raise SourceError(f"Firecrawl search: {exc}") from exc
-            web = list(getattr(res, "web", None) or [])
-            credits = firecrawl_search_credits(len(web))
-            allowed = set(hosts)
-            hits = []
-            for r in web:
-                url = canonical_url(r.url)
-                if any(host_of(url) == h or host_of(url).endswith("." + h) for h in allowed):
-                    hits.append((url, getattr(r, "title", None)))
-            st.set(results=len(web), in_domains=len(hits), credits=credits)
+        preferred = [h for h in (preferred_hosts or []) if h in hosts]
+        other = [h for h in hosts if h not in preferred]
+        groups = [g for g in (preferred, other) if g] if preferred else [hosts]
+        hits, seen, credits, successes, errors = [], set(), 0, 0, []
+        for group in groups:
+            with run.step("firecrawl.search", query=query, hosts=len(group), domains=group) as st:
+                try:
+                    res = self.client.search(query, include_domains=group, limit=limit)
+                except Exception as exc:  # noqa: BLE001 - el SDK lanza varios tipos
+                    errors.append(f"Firecrawl search: {exc}")
+                    st.set(error=str(exc)[:200])
+                    continue
+                successes += 1
+                web = list(getattr(res, "web", None) or [])
+                credits += firecrawl_search_credits(len(web))
+                matched = 0
+                for r in web:
+                    url = canonical_url(r.url)
+                    if url not in seen and any(host_of(url) == h or host_of(url).endswith("." + h) for h in group):
+                        hits.append((url, getattr(r, "title", None)))
+                        seen.add(url)
+                        matched += 1
+                st.set(results=len(web), in_domains=matched, credits=firecrawl_search_credits(len(web)))
+        if not successes:
+            raise SourceError("; ".join(errors))
 
         new = [(u, t) for u, t in hits if u not in known_urls]
         jobs: list[RawJob] = []
@@ -87,7 +98,7 @@ class FirecrawlSource:
                 if md:
                     jobs.append(RawJob(source=f"web:{host_of(url)}", url=url, title=title, description=md))
             st.set(scraped=scraped, cache_hits=cached, failed=failed, credits=scraped)
-        return jobs, credits + scraped
+        return jobs, credits + scraped, {"warnings": errors} if errors else {}
 
     # ------------------------------------------------------------- otros usos
     def find(self, query: str, run: Run, limit: int = 5) -> tuple[list[dict], int]:

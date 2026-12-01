@@ -21,8 +21,92 @@ SENIORITY = {"intern": "Practicante", "junior": "Junior", "mid": "Semi senior", 
 LEVEL_LABELS = {"intern": "Practicante · sin experiencia", "junior": "Junior · 0 a 2 años",
                 "mid": "Semi senior · 2 a 5 años", "senior": "Senior · 5 a 8 años",
                 "lead": "Líder · más de 8 años", "unknown": "Sin dato", None: "Sin dato"}
-TRACK_LABELS = {"favorito": "⭐ Favorita", "aplicado": "✅ Me postulé", "no_me_gusta": "👎 No me gusta",
-                "no_mostrar": "🚫 Oculta"}
+TRACK_LABELS = {"favorito": "Favorita", "aplicado": "Me postulé", "no_me_gusta": "No me gusta", "no_mostrar": "Oculta"}
+TRACK_ICONS = {"favorito": ":material/star:", "aplicado": ":material/send:", "no_me_gusta": ":material/thumb_down:",
+               "no_mostrar": ":material/visibility_off:"}
+
+# ------------------------------------------------------------- sistema de diseño
+# Una sola paleta, una escala tipográfica y los mismos componentes en todas las páginas.
+BRAND = "#C2582B"
+CHART_COLORS = ["#C2582B", "#E8A07A", "#7A3214", "#F4CDB3", "#8C8C8C", "#4A4A4A"]
+OK, BAD = "#2E7D4F", "#C62828"
+
+_CSS = """
+<style>
+.lz-head { margin: -0.5rem 0 1.4rem 0; }
+.lz-head p.lz-eyebrow { color: #C2582B; font-size: .74rem !important; font-weight: 700 !important; letter-spacing: .09em;
+              text-transform: uppercase; margin: 0 0 .35rem 0 !important; line-height: 1.2 !important; }
+.lz-head p.lz-title { font-size: 2.05rem !important; font-weight: 750 !important; line-height: 1.15 !important;
+              margin: 0 !important; letter-spacing: -.015em; }
+.lz-head p.lz-sub { opacity: .68; font-size: 1rem !important; line-height: 1.5 !important; margin: .5rem 0 0 0 !important;
+              max-width: 52rem; }
+/* Títulos de sección: un solo tamaño en toda la app */
+[data-testid="stMain"] h3 { font-size: 1.12rem !important; font-weight: 700 !important; padding: .9rem 0 .15rem 0 !important; }
+[data-testid="stMain"] h4 { font-size: 1rem !important; font-weight: 700 !important; padding: .2rem 0 0 0 !important; }
+/* Tarjetas: mismo radio en todo */
+[data-testid="stVerticalBlockBorderWrapper"], [data-testid="stExpander"] details { border-radius: .75rem !important; }
+/* Tarjeta de marca */
+.st-key-hero, [class*="st-key-brand"] { background: rgba(194, 88, 43, .08); border: 1px solid rgba(194, 88, 43, .38);
+    border-radius: .75rem; padding: 1.3rem 1.5rem; }
+[class*="st-key-step_"] { border-top: 3px solid #C2582B !important; }
+p.kicker { color: #C2582B; font-size: .74rem; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; margin: .6rem 0 .2rem 0; }
+[data-testid="stMain"] [data-testid="stMarkdownContainer"] a { color: #C2582B; text-decoration-color: rgba(194, 88, 43, .4); }
+/* Indicadores */
+.lz-stat { padding-bottom: .3rem; }
+p.lz-stat-label { font-size: .8rem !important; opacity: .65; margin: 0 !important; line-height: 1.3 !important; }
+p.lz-stat-value { font-size: 1.5rem !important; font-weight: 700 !important; line-height: 1.25 !important; margin: .15rem 0 0 0 !important; }
+p.lz-stat-sub { font-size: .8rem !important; opacity: .65; margin: .1rem 0 0 0 !important; line-height: 1.3 !important; }
+</style>
+"""
+
+
+def header(title: str, subtitle: str | None = None, eyebrow: str | None = None) -> None:
+    """Encabezado igual en todas las páginas: grupo, título y una línea que explica la página."""
+    import html
+    parts = ['<div class="lz-head">']
+    if eyebrow:
+        parts.append(f'<p class="lz-eyebrow">{html.escape(eyebrow)}</p>')
+    parts.append(f'<p class="lz-title">{html.escape(title)}</p>')
+    if subtitle:
+        parts.append(f'<p class="lz-sub">{html.escape(subtitle)}</p>')
+    st.markdown("".join(parts) + "</div>", unsafe_allow_html=True)
+
+
+def section(title: str, icon: str | None = None, caption: str | None = None) -> None:
+    st.markdown(f"### {f':material/{icon}: ' if icon else ''}{title}")
+    if caption:
+        st.caption(caption)
+
+
+def chips(items, color: str = "orange", empty: str = "—") -> str:
+    """Lista de etiquetas con el estilo de la marca (para st.markdown)."""
+    items = [str(x).replace("[", "(").replace("]", ")") for x in (items or []) if str(x).strip()]
+    return " ".join(f":{color}-badge[{x}]" for x in items) if items else empty
+
+
+def stats(items: list[tuple]) -> None:
+    """Fila de indicadores en tarjetas: (etiqueta, valor) o (etiqueta, valor, detalle)."""
+    import html
+    cols = st.columns(len(items))
+    for col, item in zip(cols, items):
+        label, value, sub = (list(item) + [None])[:3]
+        with col.container(border=True, height="stretch"):
+            st.markdown(f'<div class="lz-stat"><p class="lz-stat-label">{html.escape(str(label))}</p>'
+                        f'<p class="lz-stat-value">{html.escape(str(value))}</p>'
+                        + (f'<p class="lz-stat-sub">{html.escape(str(sub))}</p>' if sub else "") + "</div>",
+                        unsafe_allow_html=True)
+
+
+def actions(align: str = "left"):
+    """Fila de botones, uno al lado del otro."""
+    return st.container(horizontal=True, horizontal_alignment=align, gap="small", vertical_alignment="center")
+
+
+def brand_chart(chart):
+    """Aplica la tipografía y los colores de la marca a un gráfico de Altair."""
+    return (chart.configure(font="Manrope").configure_range(category=CHART_COLORS)
+            .configure_axis(grid=False, labelFontSize=12, titleFontSize=12, titleFontWeight=500)
+            .configure_view(strokeWidth=0).configure_legend(orient="top", title=None, labelFontSize=12, offset=4))
 
 
 def open_folder(path) -> bool:
@@ -36,11 +120,12 @@ def open_folder(path) -> bool:
 
 def tracking_buttons(app: Lazarus, job_id: int, current: str | None, key: str) -> None:
     """Botones para marcar una posición: favorita, me postulé, no me gusta, ocultar."""
-    cols = st.columns(4)
-    for col, status in zip(cols, ("favorito", "aplicado", "no_me_gusta", "no_mostrar")):
+    row = actions()
+    for status in ("favorito", "aplicado", "no_me_gusta", "no_mostrar"):
         active = current == status
-        if col.button(TRACK_LABELS[status], key=f"tr_{status}_{key}", type="primary" if active else "secondary",
-                      use_container_width=True, help="Toque otra vez para quitar la marca" if active else None):
+        if row.button(TRACK_LABELS[status], icon=TRACK_ICONS[status], key=f"tr_{status}_{key}",
+                      type="primary" if active else "secondary",
+                      help="Toca otra vez para quitar la marca" if active else None):
             res = app.set_status(job_id, None if active else status)
             if res.get("files"):
                 st.session_state[f"saved_{job_id}"] = res["files"]
@@ -67,6 +152,8 @@ EMPLOYMENT = {"full_time": "Tiempo completo", "part_time": "Part time", "contrac
               "internship": "Pasantía", "unknown": "Sin dato", None: "Sin dato"}
 MODALITY = {"remote": "Remoto", "hybrid": "Híbrido", "onsite": "Presencial", "unknown": "Sin dato", None: "Sin dato"}
 RUN_KINDS = {"search": "Búsqueda", "analyze": "Revisión de vacantes", "explain": "Explicaciones",
+             "cv_profile_edit": "Corrección del perfil del CV",
+             "cv_recalculate": "Recálculo de afinidad", "resume_source": "Recuperación de resultados",
              "cover_letter": "Carta", "cv_upload": "Carga de CV", "cv_activate": "Cambio de CV",
              "settings": "Configuración", "key_test": "Prueba de conexión",
              "company_research": "Investigación de empresa", "tailor_cv": "CV a medida",
@@ -91,13 +178,21 @@ ASSETS = Path(__file__).parent / "assets"
 ICON = str(ASSETS / "icon.png")
 
 
-def page(title: str, icon: str = "", show_title: bool = True) -> Lazarus:
+# Grupo del menú de cada página (se muestra arriba del título).
+GROUPS = {"Mi CV": "Tu búsqueda", "Buscar empleo": "Tu búsqueda", "Vacantes recomendadas": "Tu búsqueda",
+          "Mis postulaciones": "Tu búsqueda", "Carta de presentación": "Prepárate", "Preparar entrevista": "Prepárate",
+          "Qué pide el mercado": "Prepárate", "Tutor Lazarus": "Prepárate", "Configuración": "Ajustes",
+          "Actividad y diagnóstico": "Ajustes"}
+
+
+def page(title: str, subtitle: str | None = None, show_title: bool = True) -> Lazarus:
     st.set_page_config(page_title=f"Lazarus · {title}", page_icon=ICON, layout="wide")
     st.logo(ICON, icon_image=ICON, size="large")
+    st.markdown(_CSS, unsafe_allow_html=True)
     app = get_app()
     sidebar(app)
     if show_title:
-        st.title(title)
+        header(title, subtitle, GROUPS.get(title))
     return app
 
 
@@ -115,7 +210,7 @@ def sidebar(app: Lazarus) -> None:
             elif s["warn"]:
                 st.warning(f"{label}: queda poco plan este mes.")
         if app.log.debug:
-            st.warning("Diagnóstico detallado activo. Desactívelo en Configuración al terminar.")
+            st.warning("Diagnóstico detallado activo. Desactívalo en Configuración al terminar.")
         work_status(app)
         auth = st.session_state.get("claude_auth")
         if auth is None and resolve_binary(app.cfg["claude"]["binary"]):
@@ -126,7 +221,7 @@ def sidebar(app: Lazarus) -> None:
         if os.getenv("LAZARUS_LAUNCHER") == "1":
             st.divider()
             if st.button("Cerrar Lazarus", use_container_width=True):
-                st.info("Lazarus se cerró. Puede cerrar esta pestaña.")
+                st.info("Lazarus se cerró. Ya puedes cerrar esta pestaña.")
                 threading.Timer(1.0, lambda: os._exit(0)).start()
                 st.stop()
 
@@ -158,7 +253,7 @@ def task_box(app: Lazarus, key: str, busy_text: str) -> str | None:
     if not t:
         return None
     if t.active:
-        st.info(f"{busy_text}... Puede seguir usando Lazarus.")
+        st.info(f"{busy_text}... Puedes seguir usando Lazarus.", icon=":material/hourglass_top:")
         return "busy"
     if t.status == "error":
         st.error(f"No se pudo completar: {t.error}" + (f" (código de referencia {t.run_id[:8]})" if t.run_id else ""))
@@ -179,7 +274,8 @@ def watch_tasks(app: Lazarus, keys: list[str]) -> None:
 
 
 def render_research(r: dict) -> None:
-    st.markdown(f"**Sobre la empresa** · investigado el {r.get('created_at', '')[:10]}")
+    st.markdown(f"#### :material/apartment: Sobre la empresa")
+    st.caption(f"Investigado el {r.get('created_at', '')[:10]}")
     if r.get("ambiguity"):
         st.warning(r["ambiguity"])
     st.write(r.get("summary", ""))
@@ -201,14 +297,14 @@ def claude_panel(app: Lazarus, key: str = "main") -> bool:
     binary = app.cfg["claude"]["binary"]
     login: LoginProcess | None = st.session_state.get("claude_login")
     if login and not login.done:
-        st.info("Se abrió el navegador. Inicie sesión con su cuenta de Claude y apruebe el acceso. "
-                "Después vuelva a esta pestaña.")
+        st.info("Se abrió el navegador. Inicia sesión con tu cuenta de Claude y aprueba el acceso. "
+                "Después vuelve a esta pestaña.")
         for url in login.urls()[:1]:
-            st.link_button("Si el navegador no se abrió, haga clic aquí", url)
-        c1, c2 = st.columns(2)
-        if c1.button("Ya aprobé el acceso", key=f"done_{key}", type="primary"):
+            st.link_button("Si el navegador no se abrió, haz clic aquí", url)
+        row = actions()
+        if row.button("Ya aprobé el acceso", key=f"done_{key}", type="primary"):
             st.rerun()
-        if c2.button("Cancelar", key=f"cancel_{key}"):
+        if row.button("Cancelar", key=f"cancel_{key}"):
             login.cancel()
             st.session_state.pop("claude_login", None)
             st.rerun()
@@ -223,18 +319,19 @@ def claude_panel(app: Lazarus, key: str = "main") -> bool:
     st.session_state["claude_auth"] = status
     if status["logged_in"]:
         who = f" como {status['email']}" if status.get("email") else ""
-        st.success(f"Claude: sesión iniciada{who}.")
-        c1, c2 = st.columns(2)
-        if c1.button("Probar conexión", key=f"test_{key}"):
+        st.success(f"Sesión iniciada{who}.", icon=":material/check_circle:")
+        row = actions()
+        test = row.button("Probar conexión", key=f"test_{key}", icon=":material/network_check:")
+        if row.button("Iniciar sesión de nuevo", key=f"relogin_{key}", icon=":material/login:"):
+            _start_login(binary)
+        if test:
             with st.spinner("Probando..."):
                 r = test_call(binary)
             (st.success if r["ok"] else st.error)(r["message"])
             if not r["ok"] and "auth" in r["message"].lower():
                 st.session_state["claude_auth"] = {**status, "logged_in": False}
-        if c2.button("Iniciar sesión de nuevo", key=f"relogin_{key}"):
-            _start_login(binary)
         return True
-    st.warning("Claude: no hay una sesión activa.")
+    st.warning("No hay una sesión activa de Claude.", icon=":material/key_off:")
     if not status.get("supported", True):
         st.caption(status.get("detail", ""))
     if st.button("Iniciar sesión en Claude", key=f"login_{key}", type="primary"):

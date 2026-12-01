@@ -3,13 +3,13 @@ from datetime import date
 
 import streamlit as st
 
-from lazarus.ui import ICON, page, task_box, watch_tasks
+from lazarus.ui import ICON, chips, page, section, stats, task_box, watch_tasks
 
-app = page("Tutor Lazarus", "🦊")
-st.caption("Lazarus arma un plan para aprender lo que piden las empresas y tu CV todavía no muestra. "
+app = page("Tutor Lazarus", "Lazarus arma un plan para aprender lo que piden las empresas y tu CV todavía no muestra. "
            "Solo recomienda videos y cursos que encontró en la web, nunca links inventados.")
 
-TYPE_ICON = {"video": "▶️", "curso": "🎓", "documentacion": "📄", "practica": "🛠️", "proyecto": "🚀"}
+TYPE_ICON = {"video": ":material/smart_display:", "curso": ":material/school:", "documentacion": ":material/description:",
+             "practica": ":material/build:", "proyecto": ":material/rocket_launch:"}
 LEVELS = {"cero": "Desde cero", "base": "Algo de base", "intermedio": "Intermedio"}
 STYLES = ["Videos", "Lectura", "Práctica guiada", "Proyectos"]
 
@@ -21,13 +21,17 @@ if state == "done" and (t := app.worker.latest_for_key("tutor:new")) and not st.
     st.session_state["tutor_plan"] = t.result
 
 labels = {p["id"]: f"{', '.join(s['skill'] for s in p['inputs']['skills'])[:70]} · {p['created_at'][:10]}" for p in plans}
-c1, c2 = st.columns([3, 1])
-choice = c1.selectbox("Tus planes", [None, *labels], format_func=lambda i: labels.get(i, "➕ Nuevo plan"),
+c1, c2 = st.columns([3, 1], vertical_alignment="bottom")
+choice = c1.selectbox("Tus planes", [None, *labels], format_func=lambda i: labels.get(i, "Nuevo plan"),
                       index=([None, *labels].index(st.session_state["tutor_plan"])
                              if st.session_state.get("tutor_plan") in labels else (1 if plans else 0)))
 yt = app.youtube.mode
-c2.caption({"api": "🎬 Videos: YouTube conectado", "web": "🎬 Videos: búsqueda web",
-            "none": "🎬 Sin búsqueda de videos: conecta YouTube o Firecrawl en Configuración"}[yt])
+c2.markdown({"api": ":green-badge[:material/smart_display: Videos de YouTube]",
+             "web": ":orange-badge[:material/travel_explore: Videos por búsqueda web]",
+             "none": ":gray-badge[:material/videocam_off: Sin búsqueda de videos]"}[yt],
+            help={"api": "YouTube está conectado: los videos muestran vistas, duración y fecha.",
+                  "web": "Sin clave de YouTube: Lazarus busca videos en la web. Conecta YouTube en Configuración para ver vistas y duración.",
+                  "none": "Conecta YouTube o Firecrawl en Configuración para recibir videos."}[yt])
 
 # ------------------------------------------------------------------ nuevo plan
 if choice is None:
@@ -39,7 +43,7 @@ if choice is None:
     with st.chat_message("assistant", avatar=ICON):
         st.write("¡Hola! Soy Lazarus. Antes de armar tu plan necesito saber qué quieres aprender y cómo te organizas.")
 
-    st.markdown("#### 1. ¿Qué quieres aprender?")
+    section("1 · ¿Qué quieres aprender?", "target")
     origin = st.radio("Origen", ["mercado", "posicion"], horizontal=True, label_visibility="collapsed",
                       format_func=lambda o: "Lo que pide el mercado" if o == "mercado" else "Lo que pide una posición")
     skills: list[str] = []
@@ -75,7 +79,7 @@ if choice is None:
 
     if skills:
         with st.form("tutor_questions"):
-            st.markdown("#### 2. Unas preguntas de Lazarus")
+            st.markdown("#### 2 · Unas preguntas de Lazarus")
             levels = {}
             cols = st.columns(min(3, len(skills)))
             for i, s in enumerate(skills):
@@ -85,7 +89,7 @@ if choice is None:
             has_date = st.checkbox("Tengo una fecha objetivo (por ejemplo, una entrevista)")
             target = st.date_input("Fecha objetivo", min_value=date.today())
             styles = st.pills("¿Cómo aprendes mejor?", STYLES, selection_mode="multi", default=["Videos", "Práctica guiada"])
-            if st.form_submit_button("Armar mi plan", type="primary"):
+            if st.form_submit_button("Armar mi plan", type="primary", icon=":material/auto_awesome:"):
                 inputs = {"skills": [{"skill": s, "level": LEVELS[levels[s]]} for s in skills], "hours": hours,
                           "target_date": target.isoformat() if has_date else None, "styles": styles or STYLES,
                           "origin": {"kind": origin, "label": label, "job_id": job_id}}
@@ -100,24 +104,25 @@ tasks = [t for w in plan["weeks"] for t in w["tasks"]]
 with st.chat_message("assistant", avatar=ICON):
     st.write(plan["intro"])
 inp = lp["inputs"]
-st.caption(f"{plan['total_weeks']} semanas · {inp['hours']} h por semana"
-           + (f" · objetivo {inp['target_date']}" if inp.get("target_date") else "")
-           + f" · {', '.join(s['skill'] + ' (' + s['level'].lower() + ')' for s in inp['skills'])}")
-st.progress(len(done & {t["id"] for t in tasks}) / max(1, len(tasks)),
-            text=f"Avance: {len(done & {t['id'] for t in tasks})} de {len(tasks)} tareas")
+n_done = len(done & {t["id"] for t in tasks})
+stats([("Duración", f"{plan['total_weeks']} semanas", inp.get("target_date") and f"Objetivo: {inp['target_date']}"),
+       ("Dedicación", f"{inp['hours']} h por semana"), ("Avance", f"{n_done} de {len(tasks)} tareas"),
+       ("Habilidades", len(inp["skills"]), ", ".join(s["skill"] for s in inp["skills"])[:60])])
+st.progress(n_done / max(1, len(tasks)))
 if not res:
     st.info("No encontré recursos verificados para este plan. Usa las búsquedas sugeridas o pídele videos a Lazarus en el chat.")
 
-tab_plan, tab_chat = st.tabs(["Plan", "Chat con Lazarus"])
+tab_plan, tab_chat = st.tabs([":material/calendar_month: Plan", ":material/chat: Chat con Lazarus"])
 with tab_plan:
     for w in plan["weeks"]:
         wdone = sum(t["id"] in done for t in w["tasks"])
         with st.expander(f"Semana {w['week']} · {w['title']} ({wdone}/{len(w['tasks'])})",
+                         icon=":material/check_circle:" if wdone == len(w["tasks"]) else ":material/radio_button_unchecked:",
                          expanded=wdone < len(w["tasks"]) and w is next(
                              (x for x in plan["weeks"] if any(t["id"] not in done for t in x["tasks"])), None)):
-            st.markdown(f"**Objetivo:** {w['goal']} · {w['hours']:g} h")
+            st.markdown(f":material/flag: **{w['goal']}** · {w['hours']:g} h")
             for t in w["tasks"]:
-                new = st.checkbox(f"{TYPE_ICON.get(t['type'], '•')} {t['title']} · {t['hours']:g} h",
+                new = st.checkbox(f"{TYPE_ICON.get(t['type'], '')} {t['title']} · :gray[{t['hours']:g} h]",
                                   value=t["id"] in done, key=f"task_{choice}_{t['id']}")
                 if new != (t["id"] in done):
                     app.set_task_done(choice, t["id"], new)
@@ -126,22 +131,27 @@ with tab_plan:
                     meta = " · ".join(x for x in (r.get("channel"), r.get("duration"),
                                                   f"{r['views']:,} vistas".replace(",", ".") if r.get("views") else None,
                                                   r.get("published")) if x)
-                    st.markdown(f"&nbsp;&nbsp;&nbsp;&nbsp;🔗 [{r['title'] or r['url']}]({r['url']})"
-                                + (f" — {meta}" if meta else "") + (f"  \n&nbsp;&nbsp;&nbsp;&nbsp;_{r['why']}_" if r.get("why") else ""))
+                    with st.container(border=True):
+                        st.markdown(f":material/link: [{r['title'] or r['url']}]({r['url']})"
+                                    + (f"  \n:gray[{meta}]" if meta else "") + (f"  \n_{r['why']}_" if r.get("why") else ""))
                 if t.get("search_query") and not res.get(t["id"]):
-                    st.caption(f"Búsqueda sugerida: {t['search_query']}")
-            st.markdown(f"✅ **Para cerrar la semana:** {w['checkpoint']}")
-    st.markdown("#### 🚀 Proyecto final")
-    st.markdown(f"**{plan['project']['title']}** — {plan['project']['description']}  \n"
-                f"Entregable: {plan['project']['deliverable']}")
+                    st.caption(f":material/search: Búsqueda sugerida: {t['search_query']}")
+            st.markdown(f":material/task_alt: **Para cerrar la semana:** {w['checkpoint']}")
+    with st.container(key="brand_project"):
+        st.markdown("#### :material/rocket_launch: Proyecto final")
+        st.markdown(f"**{plan['project']['title']}** — {plan['project']['description']}  \n"
+                    f"Entregable: {plan['project']['deliverable']}")
+    c1, c2 = st.columns(2)
     if plan["certifications"]:
-        st.markdown("#### 🏅 Certificaciones que suman")
-        for c in plan["certifications"]:
-            st.markdown(f"- **{c['name']}** ({c['skill']}): {c['why']}")
+        with c1.container(border=True, height="stretch"):
+            st.markdown("#### :material/workspace_premium: Certificaciones que suman")
+            for c in plan["certifications"]:
+                st.markdown(f"- **{c['name']}** ({c['skill']}): {c['why']}")
     if plan["tips"]:
-        st.markdown("#### 💡 Consejos de Lazarus")
-        for tip in plan["tips"]:
-            st.markdown(f"- {tip}")
+        with c2.container(border=True, height="stretch"):
+            st.markdown("#### :material/tips_and_updates: Consejos de Lazarus")
+            for tip in plan["tips"]:
+                st.markdown(f"- {tip}")
 
 with tab_chat:
     key = f"tutor:chat:{choice}"
@@ -151,7 +161,7 @@ with tab_chat:
                              avatar=ICON if m["role"] == "lazarus" else None):
             st.markdown(m["content"])
             for v in m["videos"]:
-                st.markdown(f"▶️ [{v['title']}]({v['url']})"
+                st.markdown(f":material/smart_display: [{v['title']}]({v['url']})"
                             + (f" — {v['channel']}" if v.get("channel") else "")
                             + (f" · {v['duration']}" if v.get("duration") else ""))
     chat_state = task_box(app, key, "Lazarus está pensando")

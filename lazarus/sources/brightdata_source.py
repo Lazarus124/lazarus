@@ -16,6 +16,17 @@ from ..runlog import Run
 
 API = "https://api.brightdata.com/datasets/v3"
 
+
+class SourcePendingError(SourceError):
+    """La consulta fue aceptada y sigue en curso en la fuente; no debe dispararse otra."""
+    def __init__(self, snapshot_id: str):
+        self.snapshot_id = snapshot_id
+        super().__init__("La fuente sigue preparando los resultados. Puedes volver a consultarlos sin iniciar otra búsqueda.")
+
+
+class SourceFailedError(SourceError):
+    """El proveedor confirmó que la consulta terminó sin resultados recuperables."""
+
 # Nivel de experiencia de Lazarus -> filtro "experience_level" de LinkedIn.
 LINKEDIN_LEVEL = {"intern": "Internship", "junior": "Entry level", "mid": "Associate",
                   "senior": "Mid-Senior level", "lead": "Director"}
@@ -133,8 +144,12 @@ class BrightDataSource:
     def build_input(self, source: str, keyword: str, location: str, country: str, remote: bool = False,
                     level: str | None = None, freshness: str | None = None,
                     modalities: list[str] | None = None, part_time: bool = False) -> dict:
-        template = self.cfg.get("inputs", {}).get(source, {"keyword": "{keyword}", "location": "{location}"})
-        cc = (country or "").upper()
+        default = ({"country": "{country}", "domain": "{indeed_domain}", "keyword_search": "{keyword}", "location": "{location}"}
+                   if source == "indeed" else {"keyword": "{keyword}", "location": "{location}"})
+        template = self.cfg.get("inputs", {}).get(source, default)
+        cc = (country or "").strip().upper()
+        if source == "indeed" and cc not in COUNTRY_EN:
+            raise SourceError("Elige un país concreto para buscar en Indeed; no admite «Cualquier país».")
         if remote and not modalities:
             modalities = ["remote"]
         single = modalities[0] if modalities and len(modalities) == 1 else None
@@ -149,7 +164,10 @@ class BrightDataSource:
                   "keyword": keyword, "location": location.strip() or COUNTRY_EN.get(cc, "Latin America"), "country": cc,
                   # Indeed usa un dominio por país: mx.indeed.com, ar.indeed.com; Estados Unidos usa indeed.com
                   "indeed_domain": "indeed.com" if cc in ("", "US") else f"{cc.lower()}.indeed.com"}
-        return {k: v.format(**values) for k, v in template.items() if v.format(**values) != ""}
+        body = {k: v.format(**values) for k, v in template.items() if v.format(**values) != ""}
+        if source == "indeed":
+            body["country"] = cc  # Obligatorio incluso con una plantilla antigua sin este campo.
+        return body
 
     def _wait_snapshot(self, snapshot_id: str, st) -> httpx.Response:
         deadline = time.monotonic() + self.cfg["poll_timeout_s"]
@@ -161,11 +179,11 @@ class BrightDataSource:
             state = pr.json().get("status")
             if state == "ready":
                 break
-            if state == "failed":
-                raise SourceError(f"Bright Data: el snapshot {snapshot_id} falló")
+            if state in ("failed", "cancelled", "canceled"):
+                raise SourceFailedError(f"La fuente no pudo completar la consulta {snapshot_id}. Puedes iniciar una nueva búsqueda.")
             if time.monotonic() > deadline:
-                st.set(polls=polls)
-                raise SourceError(f"Bright Data: tiempo agotado esperando {snapshot_id}")
+                st.set(polls=polls, snapshot_id=snapshot_id, pending=True)
+                raise SourcePendingError(snapshot_id)
             self.sleep(self.cfg["poll_interval_s"])
         st.set(polls=polls)
         sr = self.client.get(f"{API}/snapshot/{snapshot_id}", params={"format": "json"}, headers=self._headers())
@@ -209,17 +227,25 @@ class BrightDataSource:
                 raise SourceError(f"Bright Data: respuesta sin snapshot_id: {resp.text[:300]}")
             st.set(snapshot_id=snapshot_id)
             sr = self._wait_snapshot(snapshot_id, st)
-            records = sr.json()
-            if isinstance(records, dict):
-                records = records.get("data") or records.get("records") or []
-            ok = [r for r in records if isinstance(r, dict) and not r.get("error")]
-            jobs = [j for j in (map_record(source, r) for r in ok) if j]
-            diag = {"records": len(records), "errors": len(records) - len(ok), "mapped": len(jobs)}
-            bad = [r for r in records if isinstance(r, dict) and r.get("error")]
-            if bad:  # motivo de los errores que informa Bright Data (sin datos personales)
-                diag["error_samples"] = sorted({str(r.get("error_code") or r.get("error"))[:120] for r in bad})[:5]
-            if ok and len(jobs) < len(ok):  # registros que no se pudieron leer: guardar solo los nombres de campos
-                diag["unmapped"] = len(ok) - len(jobs)
-                diag["sample_keys"] = sorted(ok[0].keys())[:60]
-            st.set(**diag)
-            return jobs, len(records), diag
+            return self._parse_results(source, sr, st)
+
+    def resume_snapshot(self, source: str, snapshot_id: str, run: Run) -> tuple[list[RawJob], int, dict]:
+        """Solo consulta progress/snapshot; nunca vuelve a llamar a trigger."""
+        with run.step(f"brightdata.{source}.resume", snapshot_id=snapshot_id) as st:
+            return self._parse_results(source, self._wait_snapshot(snapshot_id, st), st)
+
+    def _parse_results(self, source: str, response: httpx.Response, st) -> tuple[list[RawJob], int, dict]:
+        records = response.json()
+        if isinstance(records, dict):
+            records = records.get("data") or records.get("records") or []
+        ok = [r for r in records if isinstance(r, dict) and not r.get("error")]
+        jobs = [j for j in (map_record(source, r) for r in ok) if j]
+        diag = {"records": len(records), "errors": len(records) - len(ok), "mapped": len(jobs)}
+        bad = [r for r in records if isinstance(r, dict) and r.get("error")]
+        if bad:
+            diag["error_samples"] = sorted({str(r.get("error_code") or r.get("error"))[:120] for r in bad})[:5]
+        if ok and len(jobs) < len(ok):
+            diag["unmapped"] = len(ok) - len(jobs)
+            diag["sample_keys"] = sorted(ok[0].keys())[:60]
+        st.set(**diag)
+        return jobs, len(records), diag

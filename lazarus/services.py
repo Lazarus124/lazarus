@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import math
 import re
 import zipfile
 from pathlib import Path
@@ -22,9 +23,10 @@ from .models import RawJob, SourceError
 from . import __version__
 from .runlog import RunLogger
 from .secrets import NAMES as KEY_NAMES, SecretStore
-from .sources.brightdata_source import BrightDataSource
+from .sources.brightdata_source import BrightDataSource, SourceFailedError, SourcePendingError
 from .sources.firecrawl_source import FirecrawlSource
 from .sources.youtube_source import YouTubeSource
+from .search_filters import PORTAL_KINDS, SECTORS, government_host, location_matches
 
 BD_SOURCES = ["linkedin", "indeed", "glassdoor"]
 WEB = "web"
@@ -45,7 +47,7 @@ STAGE_CATALOG = [
     {"name": "Prueba técnica en casa", "interviewer": "Equipo técnico (corrige después)", "format": "Ejercicio o test online",
      "goal": "Ver cómo resuelve un problema real del puesto",
      "evaluates": ["conocimientos técnicos", "calidad del trabajo", "documentación"]},
-    {"name": "Hiring manager", "interviewer": "Su futuro jefe o jefa", "format": "Entrevista de 45 a 60 min",
+    {"name": "Hiring manager", "interviewer": "Tu futuro jefe o jefa", "format": "Entrevista de 45 a 60 min",
      "goal": "Validar experiencia y encaje con el equipo",
      "evaluates": ["experiencia concreta", "logros", "trabajo en equipo", "motivación por el puesto"]},
     {"name": "Entrevista técnica", "interviewer": "Ingenieros del equipo", "format": "Preguntas técnicas, en vivo",
@@ -108,6 +110,11 @@ class Lazarus:
         self.youtube_http = None  # cliente httpx de YouTube; los tests lo reemplazan
         self.apply_settings()
         self._seed_domains()
+        # Recalcula datos antiguos una vez para aplicar equivalencias nuevas sin otra llamada a IA.
+        if self.get_setting("skills_alias_revision") != "1":
+            for row in self.db.query("SELECT cv_id FROM cv_profile"):
+                self._rescore(row["cv_id"])
+            self.db.execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('skills_alias_revision', '1')")
 
     # ------------------------------------------------------------- ajustes
     def get_setting(self, key: str) -> str | None:
@@ -227,6 +234,8 @@ class Lazarus:
             " LEFT JOIN cv_profile p ON p.cv_id = c.id WHERE c.active = 1")
         if row:
             row["profile"] = json.loads(row.pop("profile_json") or "{}")
+            if row["profile"]:
+                row["profile"]["skills"] = normalize.canon_skills(row["profile"].get("skills"))
         return row
 
     def list_cvs(self) -> list[dict]:
@@ -238,11 +247,44 @@ class Lazarus:
             with run.step("scoring.rescore") as st:
                 st.set(matches=self._rescore(cv_id))
 
+    def save_cv_profile(self, cv_id: int, profile: dict) -> dict:
+        """Corrige el perfil interpretado; conserva el archivo y el texto originales del CV."""
+        from .claude_client import load_schema, validate
+
+        if validate(profile, load_schema("cv_profile")):
+            raise ValueError("Revisa los campos del perfil antes de guardar.")
+        years = profile.get("years_experience")
+        if years is not None and (isinstance(years, bool) or not math.isfinite(years) or not 0 <= years <= 100):
+            raise ValueError("Los años de experiencia deben estar entre 0 y 100.")
+        if not self.db.one("SELECT cv_id FROM cv_profile WHERE cv_id = ?", (cv_id,)):
+            raise ValueError("No encontré ese perfil de CV.")
+        clean = {**profile, "skills": normalize.canon_skills(profile["skills"]),
+                 "summary": profile["summary"].strip()}
+        for field in ("languages", "roles"):
+            clean[field] = list(dict.fromkeys(s.strip() for s in profile[field] if s.strip()))
+        with self.log.run("cv_profile_edit", {"cv_id": cv_id}) as run:
+            self.db.execute("UPDATE cv_profile SET skills_json = ?, seniority = ?, profile_json = ? WHERE cv_id = ?",
+                            (json.dumps(clean["skills"], ensure_ascii=False), clean["seniority"],
+                             json.dumps(clean, ensure_ascii=False), cv_id))
+            self.db.execute("UPDATE match SET reasons_json = NULL WHERE cv_id = ?", (cv_id,))
+            self.db.execute("INSERT OR REPLACE INTO setting (key, value) VALUES (?, '1')",
+                            (f"cv_affinity_pending.{cv_id}",))
+            return {"run_id": run.id}
+
+    def recalculate_affinity(self, cv_id: int) -> dict:
+        """Recalcula con el último perfil guardado, sin llamar a la IA ni buscar otra vez."""
+        if not self.db.one("SELECT cv_id FROM cv_profile WHERE cv_id = ?", (cv_id,)):
+            raise ValueError("No encontré ese perfil de CV.")
+        with self.log.run("cv_recalculate", {"cv_id": cv_id}) as run:
+            return {"matches": self._rescore(cv_id), "run_id": run.id}
+
     # ------------------------------------------------------------- dominios
     def _seed_domains(self) -> None:
         for d in load_domains_base(self.cfg["paths"]["domains_base"]):
-            self.db.execute("INSERT OR IGNORE INTO domain (host, country, enabled, is_base) VALUES (?,?,1,1)",
-                            (d["host"].lower(), d.get("country", "")))
+            self.db.execute("INSERT INTO domain (host, country, enabled, is_base, kind, sector) VALUES (?,?,1,1,?,?)"
+                            " ON CONFLICT(host) DO UPDATE SET kind = excluded.kind, sector = excluded.sector"
+                            " WHERE domain.is_base = 1",
+                            (d["host"].lower(), d.get("country", ""), d.get("kind", "general"), d.get("sector", "general")))
 
     def list_domains(self) -> list[dict]:
         return self.db.query("SELECT * FROM domain ORDER BY country, host")
@@ -250,19 +292,29 @@ class Lazarus:
     def set_domain_enabled(self, domain_id: int, enabled: bool) -> None:
         self.db.execute("UPDATE domain SET enabled = ? WHERE id = ?", (int(enabled), domain_id))
 
-    def add_domain(self, host: str, country: str = "") -> None:
+    def add_domain(self, host: str, country: str = "", kind: str = "general", sector: str = "general") -> None:
         host = normalize.host_of("https://" + host.strip().removeprefix("https://").removeprefix("http://"))
         if not host or "." not in host:
             raise ValueError("Dominio inválido")
-        self.db.execute("INSERT OR IGNORE INTO domain (host, country, enabled, is_base) VALUES (?,?,1,0)",
-                        (host, country.upper()))
+        if kind not in PORTAL_KINDS or sector not in SECTORS:
+            raise ValueError("Tipo de portal o área inválidos")
+        kind = "government" if government_host(host) else kind
+        self.db.execute("INSERT OR IGNORE INTO domain (host, country, enabled, is_base, kind, sector) VALUES (?,?,1,0,?,?)",
+                        (host, country.upper(), kind, sector))
 
     def delete_domain(self, domain_id: int) -> None:
         self.db.execute("DELETE FROM domain WHERE id = ? AND is_base = 0", (domain_id,))
 
+    def selected_domains(self, country: str, sector: str = "general", include_agencies: bool = True,
+                         include_government: bool = False) -> list[dict]:
+        return [d for d in self.list_domains() if d["enabled"]
+                and (not country or not d["country"] or d["country"] == country.upper())
+                and (sector == "general" or d["sector"] in ("general", sector))
+                and (include_agencies or d["kind"] != "agency")
+                and (include_government or (d["kind"] != "government" and not government_host(d["host"])))]
+
     def _hosts_for(self, country: str) -> list[str]:
-        rows = self.db.query("SELECT host, country FROM domain WHERE enabled = 1")
-        return [r["host"] for r in rows if not country or not r["country"] or r["country"] == country.upper()]
+        return [d["host"] for d in self.selected_domains(country)]
 
     # -------------------------------------------------------------- fuentes
     def source_status(self) -> dict:
@@ -279,20 +331,24 @@ class Lazarus:
         out[WEB] = {"ok": ok, "why": why}
         return out
 
-    def estimate(self, sources: list[str], max_pages: int | None = None) -> dict:
-        bd = sum(1 for s in sources if s in BD_SOURCES) * self.cfg["brightdata"]["limit_per_source"]
+    def estimate(self, sources: list[str], max_pages: int | None = None, locations: int = 1,
+                 prefer_specialists: bool = False) -> dict:
+        bd = sum(1 for s in sources if s in BD_SOURCES) * self.cfg["brightdata"]["limit_per_source"] * locations
         fc = 0
         if WEB in sources:
             pages = max_pages or self.cfg["firecrawl"]["max_scrapes"]
             limit = min(100, max(self.cfg["firecrawl"]["search_limit"], pages * 2))
-            fc = usage.firecrawl_search_credits(limit) + pages
+            fc = (usage.firecrawl_search_credits(limit) * (2 if prefer_specialists else 1) + pages) * locations
         return {"brightdata": bd, "firecrawl": fc}
 
     # ------------------------------------------------------------- búsqueda
     def search(self, keyword: str, location: str, country: str, sources: list[str], force: bool = False,
                all_portals: bool = False, max_pages: int | None = None, remote: bool = False,
                level: str | None = None, freshness: str | None = None,
-               modalities: list[str] | None = None, part_time: bool = False) -> dict:
+               modalities: list[str] | None = None, part_time: bool = False,
+               zones: list[str] | None = None, include_location_in_query: bool = True,
+               strict_location: bool = False, sector: str = "general", include_agencies: bool = True,
+               include_government: bool = False, prefer_specialists: bool = True) -> dict:
         keyword, location, country = keyword.strip(), location.strip(), country.strip().upper()
         level = level if level in scoring.LEVELS else None
         freshness = freshness if freshness in normalize.FRESHNESS_DAYS else None
@@ -302,54 +358,105 @@ class Lazarus:
         if len(modalities) == len(MODALITIES):
             modalities = []  # las tres = cualquiera
         remote = modalities == ["remote"]
+        zones = list(dict.fromkeys(z.strip() for z in (zones or []) if z.strip()))
+        if sector not in SECTORS:
+            raise ValueError("Elige un área de búsqueda válida.")
+        if not keyword or not sources:
+            raise ValueError("Escribe un puesto y elige al menos una fuente.")
+        if strict_location and not remote and not (location or zones):
+            raise ValueError("Indica una ciudad o zona para buscar trabajo presencial o híbrido.")
+        locations = [f"{z}, {location}" if location else z for z in zones] if zones else [location]
+        if len(locations) > 10:
+            raise ValueError("Busca hasta 10 zonas por vez.")
+        domains = self.selected_domains("" if all_portals else country, sector, include_agencies, include_government)
+        hosts = sorted(d["host"] for d in domains)
+        preferred = sorted(d["host"] for d in domains if sector != "general" and d["sector"] == sector) if prefer_specialists else []
+        options = {"zones": zones, "include_location_in_query": bool(include_location_in_query),
+                   "strict_location": bool(strict_location), "sector": sector,
+                   "include_agencies": bool(include_agencies), "include_government": bool(include_government),
+                   "prefer_specialists": bool(prefer_specialists), "hosts": hosts if WEB in sources else [],
+                   "all_portals": bool(all_portals), "max_pages": max_pages or self.cfg["firecrawl"]["max_scrapes"]}
         params = {"keyword": keyword, "location": location, "country": country, "sources": sorted(sources),
                   "remote": remote, "level": level, "freshness": freshness, "modalities": modalities,
-                  "part_time": bool(part_time)}
+                  "part_time": bool(part_time), "options_json": json.dumps(options, ensure_ascii=False, sort_keys=True)}
         log_params = {**params, "all_portals": all_portals, "max_pages": max_pages}
         with self.log.run("search", log_params) as run:
             if not force:
                 reused = self._find_recent_search(params)
                 if reused:
                     run.emit("search_reused", search_id=reused["id"])
-                    return {"search_id": reused["id"], "reused": True, "results": {}, "run_id": run.id}
+                    pending = {s: {"status": "pending", "found": 0} for s in self.pending_sources(reused["id"])}
+                    return {"search_id": reused["id"], "reused": True, "results": pending, "run_id": run.id}
             search_id = self.db.execute(
                 "INSERT INTO search (keyword, location, country, sources_json, remote, level, freshness, modalities,"
-                " part_time, run_id, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                " part_time, run_id, created_at, options_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (keyword, location, country, json.dumps(sorted(sources)), int(remote), level, freshness,
-                 json.dumps(modalities) if modalities else None, int(bool(part_time)), run.id, now())).lastrowid
+                 json.dumps(modalities) if modalities else None, int(bool(part_time)), run.id, now(), params["options_json"])).lastrowid
             status = self.source_status()
+            if not country:
+                status["indeed"] = {"ok": False, "why": "Elige un país concreto para buscar en Indeed."}
             results: dict[str, dict] = {}
             futures = {}
+            known = {r["url"] for r in self.db.query("SELECT url FROM job")}
+
+            def collect(source):
+                collected, units, diagnostics, warnings, pending = {}, 0, {}, [], []
+                completed = 0
+                for target in locations:
+                    query = keyword
+                    try:
+                        if source in BD_SOURCES:
+                            if include_location_in_query and target:
+                                query += f" {target}"
+                            out = self.brightdata.search(source, query, target, country, run, False, level,
+                                                         freshness, modalities, bool(part_time))
+                        else:
+                            where = (target if include_location_in_query else "") or COUNTRY_NAMES.get(country, "")
+                            if len(modalities) == 1 and modalities[0] in ("remote", "hybrid"):
+                                query += " remoto" if modalities[0] == "remote" else " híbrido"
+                            if part_time:
+                                query += " part time"
+                            out = self.firecrawl.search(query, where, hosts, known | set(collected), run, max_pages,
+                                                        preferred_hosts=preferred)
+                        jobs, used = out[:2]
+                        usage.record(self.db, "firecrawl" if source == WEB else "brightdata", source, used, run.id)
+                        units += used
+                        completed += 1
+                        collected.update((normalize.canonical_url(j.url), j) for j in jobs)
+                        for key, value in (out[2] if len(out) > 2 else {}).items():
+                            if isinstance(value, (int, float)):
+                                diagnostics[key] = diagnostics.get(key, 0) + value
+                            else:
+                                diagnostics[key] = value
+                    except SourcePendingError as exc:
+                        pending.append(exc.snapshot_id)
+                        self.db.execute("INSERT OR IGNORE INTO pending_source (search_id, source, snapshot_id, created_at)"
+                                        " VALUES (?,?,?,?)", (search_id, source, exc.snapshot_id, now()))
+                    except SourceError as exc:
+                        warnings.append(f"{target or country}: {exc}")
+                if not completed and not pending:
+                    raise SourceError("; ".join(warnings))
+                if pending:
+                    diagnostics["pending_snapshots"] = pending
+                if warnings:
+                    diagnostics["warnings"] = warnings
+                return list(collected.values()), units, diagnostics
+
             with ThreadPoolExecutor(max_workers=4) as ex:
                 for s in sources:
                     if not status.get(s, {}).get("ok"):
                         results[s] = {"status": "skipped", "message": status.get(s, {}).get("why", "Fuente desconocida")}
                         continue
-                    if s in BD_SOURCES:
-                        futures[ex.submit(self.brightdata.search, s, keyword, location, country, run, False, level,
-                                          freshness, modalities, bool(part_time))] = s
-                    else:
-                        hosts = self._hosts_for("" if all_portals else country)
-                        known = {r["url"] for r in self.db.query("SELECT url FROM job")}
-                        # Sin ciudad, se agrega el nombre del país: los portales regionales (ej. Get on Board)
-                        # devuelven ofertas de toda la región si la consulta no dice el país.
-                        where = location or COUNTRY_NAMES.get(country, "")
-                        query = keyword
-                        if len(modalities) == 1 and modalities[0] in ("remote", "hybrid"):
-                            query += " remoto" if modalities[0] == "remote" else " híbrido"
-                        if part_time:
-                            query += " part time"
-                        futures[ex.submit(self.firecrawl.search, query, where, hosts, known, run, max_pages)] = s
+                    futures[ex.submit(collect, s)] = s
                 for fut in as_completed(futures):
                     s = futures[fut]
-                    service = "firecrawl" if s == WEB else "brightdata"
                     try:
                         out = fut.result()
                         jobs, units = out[0], out[1]
                         diag = out[2] if len(out) > 2 else {}
-                        usage.record(self.db, service, s, units, run.id)
                         counts = normalize.insert_raw_jobs(self.db, jobs, search_id)
-                        results[s] = {"status": "ok", "found": len(jobs), "units": units, "diag": diag, **counts}
+                        results[s] = {"status": "pending" if diag.get("pending_snapshots") else "ok",
+                                      "found": len(jobs), "units": units, "diag": diag, **counts}
                     except SourceError as exc:
                         results[s] = {"status": "error", "message": str(exc)}
                     except Exception as exc:  # noqa: BLE001 - una fuente no corta las demás
@@ -358,15 +465,60 @@ class Lazarus:
             run.emit("search_summary", search_id=search_id, results=results)
             return {"search_id": search_id, "reused": False, "results": results, "run_id": run.id}
 
+    def pending_sources(self, search_id: int) -> list[str]:
+        return [r["source"] for r in self.db.query(
+            "SELECT DISTINCT source FROM pending_source WHERE search_id = ? ORDER BY source", (search_id,))]
+
+    def pending_searches(self) -> list[dict]:
+        return self.db.query("SELECT DISTINCT s.id, s.keyword, s.location, s.country, p.source FROM search s"
+                             " JOIN pending_source p ON p.search_id = s.id ORDER BY s.id DESC LIMIT 20")
+
+    def resume_search_source(self, search_id: int, source: str) -> dict:
+        if source not in BD_SOURCES:
+            raise ValueError("Esa fuente no admite recuperar resultados.")
+        with self.log.run("resume_source", {"search_id": search_id, "source": source}) as run:
+            requests = self.db.query("SELECT snapshot_id FROM pending_source WHERE search_id = ? AND source = ?",
+                                     (search_id, source))
+            found = new = existing = units = 0
+            warnings = []
+            for request in requests:
+                snapshot = request["snapshot_id"]
+                try:
+                    jobs, used, diag = self.brightdata.resume_snapshot(source, snapshot, run)
+                    usage.record(self.db, "brightdata", source, used, run.id)
+                    counts = normalize.insert_raw_jobs(self.db, jobs, search_id)
+                    found += len(jobs)
+                    new += counts["new"]
+                    existing += counts["existing"]
+                    units += used
+                    self.db.execute("DELETE FROM pending_source WHERE search_id = ? AND source = ? AND snapshot_id = ?",
+                                    (search_id, source, snapshot))
+                except SourcePendingError:
+                    pass
+                except SourceFailedError as exc:
+                    self.db.execute("DELETE FROM pending_source WHERE search_id = ? AND source = ? AND snapshot_id = ?",
+                                    (search_id, source, snapshot))
+                    warnings.append(str(exc))
+                except (SourceError, OSError) as exc:
+                    warnings.append(str(exc))
+            pending = self.db.query("SELECT snapshot_id FROM pending_source WHERE search_id = ? AND source = ?",
+                                    (search_id, source))
+            status = "pending" if pending else "error" if warnings and not found else "ok"
+            result = {"status": status, "found": found, "new": new, "existing": existing, "units": units,
+                      "message": "; ".join(warnings),
+                      "diag": {"pending_snapshots": [r["snapshot_id"] for r in pending], "warnings": warnings}}
+            return {"search_id": search_id, "reused": False, "results": {source: result}, "run_id": run.id}
+
     def _find_recent_search(self, params: dict) -> dict | None:
         since = (datetime.now(timezone.utc) - timedelta(hours=self.cfg["search"]["reuse_hours"])).isoformat(timespec="seconds")
         return self.db.one(
             "SELECT id FROM search WHERE keyword = ? AND location = ? AND country = ? AND sources_json = ?"
             " AND COALESCE(level, '') = ? AND COALESCE(freshness, '') = ? AND COALESCE(modalities, '') = ?"
-            " AND part_time = ? AND created_at >= ? ORDER BY id DESC LIMIT 1",
+            " AND part_time = ? AND options_json = ? AND created_at >= ? ORDER BY id DESC LIMIT 1",
             (params["keyword"], params["location"], params["country"], json.dumps(params["sources"]),
              params["level"] or "", params["freshness"] or "",
-             json.dumps(params["modalities"]) if params["modalities"] else "", int(params["part_time"]), since))
+             json.dumps(params["modalities"]) if params["modalities"] else "", int(params["part_time"]),
+             params["options_json"], since))
 
     def searches(self, limit: int = 50) -> list[dict]:
         return self.db.query(
@@ -467,6 +619,7 @@ class Lazarus:
                 " score = excluded.score, breakdown_json = excluded.breakdown_json,"
                 " search_country = excluded.search_country",
                 (cv_id, r["job_id"], r["search_country"], sc, json.dumps(bd, ensure_ascii=False), now()))
+        self.db.execute("DELETE FROM setting WHERE key = ?", (f"cv_affinity_pending.{cv_id}",))
         return len(rows)
 
     # --------------------------------------------------------------- ranking
@@ -483,7 +636,7 @@ class Lazarus:
             return []
         sql = ("SELECT m.id AS match_id, m.score, m.breakdown_json, m.reasons_json, j.id AS job_id, j.title,"
                " j.company, j.location, j.country, j.url, j.source, j.closed, a.modality, a.seniority, a.language,"
-               " a.employment_type,"
+               " a.employment_type, a.city, a.country AS analysis_country,"
                " a.posted_on, t.status AS tracking"
                " FROM match m JOIN job j ON j.id = m.job_id JOIN job_analysis a ON a.job_id = j.id"
                " LEFT JOIN job_tracking t ON t.job_id = j.id"
@@ -492,7 +645,7 @@ class Lazarus:
         if search_id:
             sql += " AND j.id IN (SELECT job_id FROM search_result WHERE search_id = ?)"
             params.append(search_id)
-            srow = self.db.one("SELECT country, remote, level, modalities, part_time FROM search WHERE id = ?",
+            srow = self.db.one("SELECT country, location, remote, level, modalities, part_time, options_json FROM search WHERE id = ?",
                                (search_id,)) or {}
             if modalities is None and remote_only is None:
                 modalities = json.loads(srow.get("modalities") or "[]") or None
@@ -534,6 +687,14 @@ class Lazarus:
             sql += " AND (a.posted_on >= ?" + (" OR a.posted_on IS NULL)" if include_undated else ")")
             params.append(since_day)
         rows = self.db.query(sql + " ORDER BY m.score DESC, j.id DESC", params)
+        if search_id:
+            options = json.loads(srow.get("options_json") or "{}")
+            targets = options.get("zones") or [srow.get("location") or ""]
+            if options.get("strict_location") and any(targets):
+                rows = [r for r in rows if r["modality"] == "remote" or
+                        (location_matches(targets, r["city"], r["location"])
+                         and (not srow.get("country") or
+                              (r["analysis_country"] or r["country"] or "").upper() == srow["country"]))]
         for r in rows:
             r["breakdown"] = json.loads(r.pop("breakdown_json"))
             r["reasons"] = json.loads(r.pop("reasons_json")) if r["reasons_json"] else None
@@ -696,7 +857,7 @@ class Lazarus:
             if "linkedin.com" in host:
                 m = re.search(r"currentJobId=(\d+)", url) or re.search(r"/jobs/view/(?:[^/?]*-)?(\d+)", url)
                 if not m:
-                    raise ValueError("No reconozco ese link de LinkedIn. Use el link de la posición (…/jobs/view/…).")
+                    raise ValueError("No reconozco ese link de LinkedIn. Usa el link de la posición (…/jobs/view/…).")
                 url = f"https://www.linkedin.com/jobs/view/{m.group(1)}"
             existing = self.db.one("SELECT id FROM job WHERE url = ?", (normalize.canonical_url(url),))
             if existing and self.db.one("SELECT 1 FROM job_analysis WHERE job_id = ?", (existing["id"],)):
@@ -818,7 +979,7 @@ class Lazarus:
         cv = self.active_cv()
         name = name.strip()
         if not cv or not name:
-            raise ValueError("Escriba el nombre de la etapa")
+            raise ValueError("Escribe el nombre de la etapa")
         self.db.execute("INSERT OR IGNORE INTO interview_stage (cv_id, job_id, name, position, updated_at)"
                         " VALUES (?,?,?,99,?)", (cv["id"], job_id, name, now()))
 
@@ -1205,11 +1366,12 @@ class Lazarus:
             "lazarus_version": __version__,
             "exported_at": now(),
             "search": {k: search[k] for k in ("id", "keyword", "location", "country", "modalities", "part_time", "level", "freshness",
-                                               "sources_json", "created_at")},
+                                               "sources_json", "created_at", "options_json")},
             "runs": [{**{k: r[k] for k in ("run_id", "kind", "status", "started_at", "duration_ms", "error")},
                       "params": json.loads(r["params_json"] or "{}"), "steps": self.run_steps(r["run_id"])}
                      for r in runs],
             "jobs": jobs,
+            "pending_sources": self.db.query("SELECT source, snapshot_id FROM pending_source WHERE search_id = ?", (search_id,)),
             "jobs_by_source": pd.Series([j["source"] for j in jobs], dtype="object").value_counts().to_dict(),
         }
         readme = (
@@ -1217,8 +1379,8 @@ class Lazarus:
             "resumen.json: parámetros, corridas con sus pasos (incluye la consulta enviada a cada fuente,\n"
             "  resultados, errores y tiempos) y las ofertas encontradas.\n"
             "eventos.jsonl: registro completo de eventos de esas corridas.\n"
-            "debug/: solo si el diagnóstico detallado estaba activo. Puede incluir su perfil.\n\n"
-            "No incluye el texto de su CV ni sus claves.\n")
+            "debug/: solo si el diagnóstico detallado estaba activo. Puede incluir tu perfil.\n\n"
+            "No incluye el texto de tu CV ni tus claves.\n")
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr("LEEME.txt", readme)

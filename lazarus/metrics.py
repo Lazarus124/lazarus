@@ -6,6 +6,7 @@ import json
 import pandas as pd
 
 from .db import DB
+from .normalize import canon_skills
 
 INSUFFICIENT = "muestra insuficiente"
 
@@ -30,8 +31,8 @@ def load_frame(db: DB, country: str | None = None, search_id: int | None = None,
     df = pd.DataFrame(db.query(sql, params))
     if df.empty:
         return df
-    df["skills_required"] = df["skills_required_json"].map(json.loads)
-    df["skills_nice"] = df["skills_nice_json"].map(json.loads)
+    df["skills_required"] = df["skills_required_json"].map(lambda s: canon_skills(json.loads(s)))
+    df["skills_nice"] = df["skills_nice_json"].map(lambda s: canon_skills(json.loads(s)))
     return df
 
 
@@ -49,7 +50,7 @@ def gap(df: pd.DataFrame, cv_skills: list[str], threshold: float = 0.2) -> pd.Da
     top = top_skills(df, "required", n=200)
     if top.empty:
         return top
-    cv = set(cv_skills or [])
+    cv = set(canon_skills(cv_skills))
     out = top[(top["porcentaje"] >= threshold * 100) & (~top["skill"].isin(cv))]
     return out.reset_index(drop=True)
 

@@ -15,10 +15,10 @@ def extract_text(filename: str, data: bytes) -> str:
     elif name.endswith(".docx"):
         text = _docx(data)
     else:
-        raise CVParseError("Formato no soportado. Suba un PDF o un DOCX.")
+        raise CVParseError("Formato no soportado. Sube un PDF o un DOCX.")
     text = "\n".join(line.rstrip() for line in text.splitlines()).strip()
     if len(text) < 50:
-        raise CVParseError("El archivo no tiene texto. Suba un DOCX o un PDF con texto (no escaneado).")
+        raise CVParseError("El archivo no tiene texto. Sube un DOCX o un PDF con texto (no escaneado).")
     return text
 
 

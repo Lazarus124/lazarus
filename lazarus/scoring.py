@@ -1,13 +1,15 @@
 """Score determinista de 0 a 100. Sin llamadas a Claude."""
 from __future__ import annotations
 
+from .normalize import canon_skills
+
 LEVELS = ["intern", "junior", "mid", "senior", "lead"]
 WEIGHTS = {"required": 60, "nice": 15, "seniority": 15, "location": 10}
 
 
 def score(cv_skills, cv_seniority, req, nice, job_seniority, job_modality, job_country, search_country):
-    cv = set(cv_skills or [])
-    req, nice = list(req or []), list(nice or [])
+    cv = set(canon_skills(cv_skills))
+    req, nice = canon_skills(req), canon_skills(nice)
 
     if req:
         req_cov = sum(1 for s in req if s in cv) / len(req)

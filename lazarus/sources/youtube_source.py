@@ -46,7 +46,7 @@ class YouTubeSource:
             return self._api(query, run, lang, max_results), 0
         if self.mode == "web":
             return self._web(query, run, max_results)
-        raise SourceError("Para buscar videos conecte YouTube o Firecrawl en Configuración")
+        raise SourceError("Para buscar videos conecta YouTube o Firecrawl en Configuración")
 
     def _api(self, query: str, run: Run, lang: str, max_results: int) -> list[dict]:
         with run.step("youtube.search", query=query) as st:

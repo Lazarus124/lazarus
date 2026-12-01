@@ -49,6 +49,13 @@ class DB:
             self._con.execute("ALTER TABLE cv ADD COLUMN file_blob BLOB")
         if "posted_on" not in {r[1] for r in self._con.execute("PRAGMA table_info(job_analysis)")}:
             self._con.execute("ALTER TABLE job_analysis ADD COLUMN posted_on TEXT")
+        if "options_json" not in cols:
+            self._con.execute("ALTER TABLE search ADD COLUMN options_json TEXT NOT NULL DEFAULT '{}'")
+        domain_cols = {r[1] for r in self._con.execute("PRAGMA table_info(domain)")}
+        if "kind" not in domain_cols:
+            self._con.execute("ALTER TABLE domain ADD COLUMN kind TEXT NOT NULL DEFAULT 'general'")
+        if "sector" not in domain_cols:
+            self._con.execute("ALTER TABLE domain ADD COLUMN sector TEXT NOT NULL DEFAULT 'general'")
         self._con.commit()
 
     def execute(self, sql: str, params: tuple | list = ()) -> sqlite3.Cursor:
