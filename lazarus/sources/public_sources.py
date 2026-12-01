@@ -107,23 +107,36 @@ def eligibility(country: str, location) -> str:
     if not text:
         return "unknown"
     has = lambda phrase: f" {norm_text(phrase)} " in f" {text} "
-    if any(has(v) for v in ("worldwide", "anywhere", "global", "todo el mundo", "sin restriccion")):
-        return "worldwide"
+    worldwide = (any(has(v) for v in ("worldwide", "todo el mundo", "sin restriccion", "anywhere in the world"))
+                 or text in {"anywhere", "global", "remote anywhere"})
     if not country:
-        return "unknown"
+        return "worldwide" if worldwide else "unknown"
     # No amplía a toda LATAM una oferta que dice explícitamente «solo» otro país.
     mentioned = {cc for cc, aliases in COUNTRY_ALIASES.items() if any(has(alias) for alias in aliases)}
+    if any(has(v) for v in ("except", "excluding", "excluyendo", "excepto")) and country in mentioned:
+        return "excluded"
     if any(has(v) for v in ("only", "solo", "solamente")) and mentioned and country not in mentioned:
         return "excluded"
+    if worldwide:
+        return "worldwide"
     if country in mentioned:
         return "country"
-    if any(has(v) for v in ("latam", "latin america", "latin-america", "latinoamerica", "south america", "sudamerica")):
+    if any(has(v) for v in ("latam", "latin america", "latin-america", "latinoamerica")):
         return "region" if country in LATAM else "excluded"
+    if any(has(v) for v in ("south america", "sudamerica")):
+        return "region" if country in LATAM - {"MX", "CR", "GT", "PA", "DO"} else "excluded"
+    if has("north america"):
+        return "region" if country in {"MX", "US", "CA"} else "excluded"
     if has("americas"):
         return "region" if country in LATAM | {"US", "CA"} else "excluded"
     if mentioned or any(has(v) for v in ("europe", "europa", "emea", "asia", "apac", "oceania", "africa")):
         return "excluded"
-    return "unknown"
+    generic = {"remote", "remoto", "remote only", "multiple locations", "not specified", "location not specified",
+               "ubicacion por confirmar", "flexible", "distributed", "international"}
+    if text in generic or any(has(v) for v in ("utc", "gmt", "timezone", "timezones")):
+        return "unknown"
+    # Un nombre de ubicación explícito que no corresponde al país buscado no es elegibilidad confirmada.
+    return "excluded"
 
 
 def keyword_matches(keyword: str, text: str) -> bool:
@@ -131,8 +144,14 @@ def keyword_matches(keyword: str, text: str) -> bool:
                 "ingeniero": ("engineer",), "arquitecto": ("architect", "architecture"), "nube": ("cloud",),
                 "datos": ("data",), "redes": ("networking", "network"), "ventas": ("sales",)}
     stop = {"de", "en", "y", "o", "a", "el", "la", "para", "of", "and", "the", "remote", "remoto"}
-    tokens = re.findall(r"[a-z0-9]+[+#]*", norm_text(keyword).replace(" ", " "))
-    body = norm_text(text)
+    def terms(value):
+        value = value.lower()
+        for key, replacement in {"c++": "cplusplus", "c#": "csharp", ".net": "dotnet", "node.js": "nodejs"}.items():
+            value = value.replace(key, replacement)
+        return norm_text(value)
+
+    tokens = re.findall(r"[a-z0-9]+", terms(keyword))
+    body = terms(text)
     return all(any(re.search(r"\b" + re.escape(v) + r"\b", body) for v in (token, *synonyms.get(token, ())))
                for token in tokens if token not in stop)
 
@@ -177,7 +196,9 @@ class PublicSources:
         # No se guarda HTML de bloqueos como si fuera una respuesta válida.
         if payload.lstrip().startswith(("{", "[")):
             try:
-                json.loads(payload)
+                data = json.loads(payload)
+                if isinstance(data, dict) and (data.get("success") is False or data.get("error")):
+                    raise SourceError("El portal informó un error al preparar la respuesta.")
             except ValueError as exc:
                 raise SourceError("El portal devolvió JSON inválido.") from exc
         else:
@@ -209,10 +230,16 @@ class PublicSources:
         names = countries if isinstance(countries, list) else [countries] if countries else []
         if len(names) == 1:
             cc = next((code for code, aliases in COUNTRY_ALIASES.items() if norm_text(names[0]) in aliases), None)
+        if not names and location:
+            geographic = re.sub(r"\b(remote|remoto|only|solo)\b", "", norm_text(str(location))).strip()
+            cc = next((code for code, aliases in COUNTRY_ALIASES.items() if geographic in aliases), None)
+            if cc:
+                names = [COUNTRY_EN.get(cc, str(location))]
         meta = {"modality": modality, "countries": names, "expires_at": iso_date(expires), "employment_type": employment}
+        record = {k: v for k, v in (raw or {}).items() if isinstance(v, (str, int, float, bool, type(None))) and len(str(v)) < 2000}
         return RawJob(f"api:{source}", canonical_url(url), plain(description), plain(title), plain(company) or None,
                       str(location or ", ".join(names) or "Ubicación por confirmar"), cc, iso_date(posted),
-                      {"record": raw or {}, "_lazarus": meta})
+                      {"record": record, "_lazarus": meta})
 
     def _json_jobs(self, source, data):
         rows = data if isinstance(data, list) else data.get("jobs", [])
@@ -223,6 +250,7 @@ class PublicSources:
             if source == "himalayas":
                 job = self._job(source, row.get("guid") or row.get("applicationLink"), row.get("title"), row.get("companyName"),
                     row.get("description") or row.get("excerpt"), countries=row.get("locationRestrictions"), posted=row.get("pubDate"),
+                    location="Worldwide" if row.get("locationRestrictions") == [] else None,
                     expires=row.get("expiryDate"), employment=row.get("employmentType"), raw=row)
             elif source == "remoteok":
                 job = self._job(source, row.get("url"), row.get("position"), row.get("company"), row.get("description"),
@@ -250,9 +278,11 @@ class PublicSources:
             else:
                 title, _, company = title.rpartition(" at ") if " at " in title else (title, "", "")
                 match = re.search(r"Location:\s*([^\n]+)", plain(description), re.I)
-                location = match[1].strip() if match else None
+                location = re.split(r"\s*[·|]\s*Salary:", match[1], flags=re.I)[0].strip() if match else None
             job = self._job(source, fields.get("link"), title, company, description, location=location,
-                posted=fields.get("pubDate"), expires=fields.get("expires_at"), employment=fields.get("type"), raw=fields)
+                posted=fields.get("pubDate"), expires=fields.get("expires_at"),
+                employment=fields.get("type") or next((s.strip() for s in fields.get("category", "").split(",")
+                    if norm_text(s) in {"full time", "part time", "contract", "internship"}), None), raw=fields)
             if job:
                 jobs.append(job)
         return jobs
@@ -273,7 +303,8 @@ class PublicSources:
                 modality = "remote" if a.get("remote") is True else "onsite" if a.get("remote") is False else "unknown"
             job = self._job("getonbrd", url, a.get("title"), company, desc, countries=a.get("countries"),
                 location=", ".join(filter(None, cities)) or None, posted=a.get("published_at"), modality=modality,
-                expires=node.findtext("expire") if node is not None else None, raw=row)
+                expires=node.findtext("expire") if node is not None else None,
+                employment=node.findtext("jobtype") if node is not None else None, raw=row)
             if job:
                 jobs.append(job)
         return jobs
@@ -287,7 +318,8 @@ class PublicSources:
                       "expand": json.dumps(["company", "location_cities"])}
             if country:
                 params["country_code"] = country.lower()
-            if modalities == ["remote"]:
+            # El buscador rechaza combinar country_code y remote: el resto se filtra localmente.
+            if not country and modalities == ["remote"]:
                 params["remote"] = "true"
         elif source == "himalayas":
             params = {"q": keyword, "page": 1, "sort": "recent"}

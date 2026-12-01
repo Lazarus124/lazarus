@@ -1,7 +1,8 @@
 import pandas as pd
 import streamlit as st
 
-from lazarus.services import ALL_SOURCES, BD_SOURCES, COUNTRY_NAMES, SOURCE_LABELS, WEB
+from lazarus.services import BD_SOURCES, COUNTRY_NAMES, SOURCE_LABELS, WEB
+from lazarus.sources.public_sources import SOURCES as PUBLIC_SOURCES
 from lazarus.search_filters import PORTAL_KINDS, SECTORS
 from lazarus.ui import FRESHNESS, LEVEL_LABELS, actions, page, section
 
@@ -76,18 +77,35 @@ prefer_specialists = where.checkbox("Priorizar portales especializados en el ár
                                     disabled=sector == "general",
                                     help="Consulta primero los portales de esa área y completa con portales generales. "
                                          "Si no hay portales especializados para el área, usa los generales.")
-status = app.source_status()
+status = app.source_status(modalities, sector)
 if not country:
     status["indeed"] = {"ok": False, "why": "Elige un país concreto para buscar en Indeed."}
 chosen = []
-cols = where.columns([1] * (len(ALL_SOURCES) - 1) + [2])
-for col, s in zip(cols, ALL_SOURCES):
+cols = where.columns([1, 1, 1, 2])
+for col, s in zip(cols, BD_SOURCES + [WEB]):
     ok = status[s]["ok"]
     if col.checkbox(SOURCE_LABELS[s], value=ok, disabled=not ok, key=f"src_{s}", help=status[s]["why"] or None) and ok:
         chosen.append(s)
-off = [s for s in ALL_SOURCES if not status[s]["ok"]]
+off = [s for s in BD_SOURCES + [WEB] if not status[s]["ok"]]
 if off:
     where.caption(" · ".join(f"{SOURCE_LABELS[s]}: {status[s]['why']}" for s in off))
+
+with where.expander("Más portales conectados directamente", expanded=True, icon=":material/rss_feed:"):
+    st.caption("No necesitan claves ni usan tu plan de portales de empleo. El CV se mantiene fuera de estas consultas. "
+               "La revisión de las vacantes sigue usando Claude.")
+    cols = st.columns(3)
+    for index, source in enumerate(PUBLIC_SOURCES):
+        ok = status[source]["ok"]
+        compatibility_key = f"compatible_{source}"
+        if compatibility_key in st.session_state and st.session_state[compatibility_key] != ok:
+            st.session_state.pop(f"src_{source}", None)
+        st.session_state[compatibility_key] = ok
+        if cols[index % 3].checkbox(SOURCE_LABELS[source], value=ok, disabled=not ok,
+                                   key=f"src_{source}", help=status[source]["why"] or None) and ok:
+            chosen.append(source)
+    public_limit = st.slider("Máximo de vacantes por portal conectado", 5, 50, 25, 5,
+                            help="Limita cuántas vacantes de cada uno de estos portales se envían a revisión. "
+                                 "Las fuentes remotas se activan cuando la modalidad elegida incluye Remoto.")
 
 domains = app.list_domains()
 active = [d for d in domains if d["enabled"]]
@@ -155,6 +173,10 @@ if any(s in BD_SOURCES for s in chosen):
     parts.append(f"hasta {est['brightdata'] / plan['brightdata_monthly']:.1%} del plan mensual de LinkedIn, Indeed y Glassdoor")
 if WEB in chosen:
     parts.append(f"hasta {est['firecrawl'] / plan['firecrawl_monthly']:.1%} del plan mensual de portales")
+direct_count = sum(s in PUBLIC_SOURCES for s in chosen)
+if direct_count:
+    st.caption(f"Los portales conectados pueden agregar hasta {public_limit * direct_count} vacantes para revisar con Claude. "
+               "Algunos feeds solo incluyen publicaciones recientes. Las respuestas se reutilizan durante 1 a 6 horas.")
 force = st.checkbox("Buscar de nuevo aunque hice esta misma búsqueda hace poco", value=False)
 row = actions()
 go = row.button("Buscar", type="primary", icon=":material/search:")
@@ -180,7 +202,7 @@ if go:
         freshness=freshness, modalities=modalities, part_time=part_time, zones=zones,
         include_location_in_query=include_location, strict_location=True, sector=sector,
         include_agencies=include_agencies, include_government=include_government,
-        prefer_specialists=prefer_specialists)
+        prefer_specialists=prefer_specialists, public_limit=public_limit)
 
 
 @st.fragment(run_every=2)

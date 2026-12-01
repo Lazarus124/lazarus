@@ -125,6 +125,7 @@ table = pd.DataFrame([{
     "Publicada": age_label(r.get("posted_on")),
     "Estado": " · ".join(x for x in ("Cerrada" if r.get("closed") else "", TRACK_LABELS.get(r.get("tracking"), "")) if x),
     "Enlace": r["url"],
+    "Portal": where(r["source"]),
 } for r in rows])
 st.caption(f"{len(rows)} posiciones")
 st.dataframe(table, hide_index=True, use_container_width=True,
@@ -143,6 +144,10 @@ for r in rows[:30]:
                      icon=":material/star:" if r.get("tracking") == "favorito" else ":material/work:"):
         st.caption(" · ".join(x for x in (r["location"] or r["country"], MODALITY.get(r["modality"], ""),
                                           age_label(r.get("posted_on")), f"Publicada en {where(r['source'])}") if x))
+        if r["source"].startswith("api:"):
+            st.markdown(f"Fuente: [{where(r['source'])}]({r['url']})")
+            if r.get("location_unconfirmed"):
+                st.caption("El portal no confirma los países habilitados. Verifica la ubicación en la publicación original.")
         stats([("Requisitos", f"{b['required']:.0f} de 60"), ("Deseables", f"{b['nice']:.0f} de 15"),
                ("Nivel de experiencia", f"{b['seniority']} de 15"), ("Ubicación", f"{b['location']} de 10")])
         if not b.get("required_listed"):

@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 @dataclass
 class RawJob:
-    source: str              # "linkedin" | "indeed" | "glassdoor" | "web:<host>"
+    source: str              # "linkedin" | "indeed" | "glassdoor" | "web:<host>" | "api:<portal>"
     url: str
     description: str         # texto o markdown completo
     title: str | None = None
@@ -18,4 +18,4 @@ class RawJob:
 
 
 class SourceError(Exception):
-    """Error de una fuente de vacantes (Bright Data o Firecrawl)."""
+    """Error de una fuente de vacantes."""

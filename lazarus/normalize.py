@@ -114,14 +114,26 @@ def dedup_key(title: str | None, company: str | None, country: str | None) -> st
 
 
 def is_brightdata(source: str) -> bool:
-    return not source.startswith("web:")
+    return source in {"linkedin", "indeed", "glassdoor"}
 
 
 def insert_job(db: DB, rj: RawJob) -> tuple[int, bool]:
     """Guarda una vacante si su URL es nueva. Devuelve (job_id, es_nueva)."""
     url = canonical_url(rj.url)
-    row = db.one("SELECT id FROM job WHERE url = ?", (url,))
+    row = db.one("SELECT id, source, description, raw_json FROM job WHERE url = ?", (url,))
     if row:
+        if rj.source.startswith("api:") and row["source"] == rj.source:
+            old_meta = json.loads(row["raw_json"] or "{}").get("_lazarus", {})
+            new_meta = rj.raw.get("_lazarus", {})
+            changed = row["description"] != rj.description or any(old_meta.get(k) != new_meta.get(k)
+                for k in ("modality", "countries", "employment_type"))
+            db.execute("UPDATE job SET title = ?, company = ?, location = ?, country = ?, description = ?,"
+                       " posted_at = ?, fetched_at = ?, raw_json = ?, closed = 0,"
+                       " analysis_status = CASE WHEN ? THEN 'pending' ELSE analysis_status END WHERE id = ?",
+                       (rj.title, rj.company, rj.location, rj.country, rj.description, rj.posted_at, now(),
+                        json.dumps(rj.raw, ensure_ascii=False), int(changed), row["id"]))
+            if changed:
+                db.execute("UPDATE match SET reasons_json = NULL WHERE job_id = ?", (row["id"],))
         return row["id"], False
     cur = db.execute(
         "INSERT INTO job (url, source, title, company, location, country, description, posted_at,"
@@ -159,8 +171,9 @@ def assign_dedup(db: DB, job_id: int, title, company, country) -> int | None:
     )
     if not orig:
         return None
-    if is_brightdata(me["source"]) and not is_brightdata(orig["source"]):
-        # Se conserva el registro de Bright Data: tiene datos más estructurados.
+    priority = lambda source: 2 if is_brightdata(source) else 1 if source.startswith("api:") else 0
+    if priority(me["source"]) > priority(orig["source"]):
+        # Bright Data y luego las APIs tienen prioridad sobre las páginas extraídas.
         db.execute("UPDATE job SET duplicate_of = ? WHERE id = ?", (job_id, orig["id"]))
         db.execute("UPDATE job SET duplicate_of = ? WHERE duplicate_of = ?", (job_id, orig["id"]))
         return None

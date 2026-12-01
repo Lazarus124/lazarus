@@ -19,6 +19,7 @@ y muestra qué piden las empresas. Todo corre en la computadora del usuario. La 
 | Búsqueda | Bright Data (LinkedIn Jobs, Indeed, Glassdoor) y Firecrawl (lista configurable de portales: Computrabajo, OCC, Bumeran, Get on Board…). Sin duplicados. |
 | Ubicación | Ciudad o región y varias zonas/localidades libres. Obligatoria en la interfaz salvo búsqueda solo remota. Opción de agregar la ubicación al texto de búsqueda. |
 | Selección de portales | Área del trabajo, prioridad para portales especializados, consultoras regionales y opción de incluir bolsas gubernamentales. |
+| APIs y feeds públicos | Get on Board, Himalayas, Remote OK, Remotive, Jobicy, We Work Remotely y Remote Frontend/Backend/Java Jobs. Sin claves ni consumo de Bright Data/Firecrawl. |
 | Ranking | Claude analiza cada vacante. Python calcula un score de 0 a 100. Claude explica las 10 mejores. |
 | Carta | Claude escribe una carta con hechos del CV. El usuario la edita y la descarga en DOCX. |
 | Mercado | Top skills, brecha CV vs mercado, seniority, modalidad y salarios publicados. |
@@ -45,6 +46,42 @@ Decisiones principales:
 - **Claude sin herramientas** y en una carpeta temporal vacía. El texto de las vacantes es contenido externo.
 - **El CV solo sale hacia Claude.** Bright Data y Firecrawl solo reciben rol, ubicación y dominios.
 - **Datos fuera del repositorio** (`~/.lazarus`): base SQLite, logs y claves cifradas.
+
+### Cambios de la versión 0.8.0
+
+En **Buscar empleo → Más portales conectados directamente** se agregaron estas diez fuentes:
+Get on Board, Himalayas, Remote OK, Remotive, Jobicy, We Work Remotely (general y programación),
+Remote Frontend Jobs, Remote Backend Jobs y Remote Java Jobs. Se activan por defecto si son
+compatibles con la modalidad y el área del trabajo. Puedes desmarcarlas y cambiar el límite de
+vacantes por fuente (25 por defecto). Get on Board también admite posiciones presenciales e híbridas;
+las otras fuentes publican empleo remoto.
+
+Solo se envían palabras de búsqueda y filtros de país a estos portales. Nunca el CV ni su perfil.
+Las búsquedas directas no consumen Bright Data o Firecrawl; la revisión de cada nueva vacante
+continúa usando Claude. Se conservan los enlaces originales y se muestra el nombre del portal.
+Los feeds pueden cubrir solo publicaciones recientes y algunas descripciones vienen abreviadas.
+
+Se filtra por las restricciones geográficas que informa cada fuente, distinguiendo remoto mundial,
+países/regiones admitidos y ubicaciones sin confirmar. Un dato ausente no se convierte en un país
+confirmado. Las vacantes con restricciones conocidas de otro país se excluyen. Los avisos que no
+confirman países lo indican en el ranking; revisa siempre las condiciones del aviso original.
+Las URLs repetidas se unifican, incluso entre los feeds general y de programación de WWR.
+
+Las respuestas se guardan en SQLite: una hora para la mayoría y seis horas para Remotive, cuyo
+feed se reutiliza entre distintas consultas. Forzar una búsqueda no saltea esa caché. Los datos de
+vacantes públicas se actualizan al volver a encontrarlas; las fechas de vencimiento confirmadas se
+respetan en el ranking. Los fallos de una fuente no interrumpen las demás.
+
+La búsqueda de Get on Board requiere `expand` como un arreglo JSON y rechaza combinar
+`country_code` con `remote`; el filtro restante se aplica localmente. Si su respuesta no trae
+`public_url`, se obtiene el enlace de su feed oficial por el identificador de la vacante.
+Remote Java Jobs usa `feed.xml` (la dirección `feed.xm` está incompleta).
+
+Referencias de los proveedores: [Get on Board](https://www.getonbrd.com/api-doc),
+[Himalayas](https://himalayas.app/docs/remote-jobs-api), [Remote OK](https://remoteok.com/api),
+[Remotive](https://github.com/remotive-com/remote-jobs-api), [Jobicy](https://github.com/Jobicy/remote-jobs-api),
+[We Work Remotely](https://weworkremotely.com/remote-job-rss-feed) y
+[Remote Frontend/Backend/Java Jobs](https://www.remotefrontendjobs.com/developers).
 
 ### Cambios de la versión 0.7.1
 

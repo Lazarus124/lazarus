@@ -193,3 +193,24 @@ def test_search_page_offers_recovery_after_restart(make_app, monkeypatch):
     next(b for b in at.button if b.label == "Volver a consultar resultados").click().run()
     assert not at.exception, at.exception
     assert recovered == [(sid, "glassdoor")]
+
+
+def test_direct_sources_default_to_compatible_and_allow_deselection(make_app, monkeypatch):
+    from lazarus import ui
+    from lazarus.sources.public_sources import SOURCES
+    app = make_app()
+    monkeypatch.setattr(ui, "get_app", lambda: app)
+    monkeypatch.setattr(ui, "resolve_binary", lambda binary: None)
+    at = AppTest.from_file(str(ROOT / "views/2_Buscar.py"), default_timeout=30).run()
+    for spec in SOURCES.values():
+        assert next(c for c in at.checkbox if c.label == spec.label).value
+    area = next(s for s in at.selectbox if s.label == "Área del trabajo")
+    area.set_value("health").run()
+    frontend = next(c for c in at.checkbox if c.label == "Remote Frontend Jobs")
+    assert frontend.disabled and not frontend.value
+    next(s for s in at.selectbox if s.label == "Área del trabajo").set_value("general").run()
+    frontend = next(c for c in at.checkbox if c.label == "Remote Frontend Jobs")
+    assert frontend.value and not frontend.disabled
+    frontend.set_value(False).run()
+    assert not next(c for c in at.checkbox if c.label == "Remote Frontend Jobs").value
+    assert not at.exception, at.exception

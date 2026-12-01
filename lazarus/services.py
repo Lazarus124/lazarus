@@ -26,17 +26,20 @@ from .secrets import NAMES as KEY_NAMES, SecretStore
 from .sources.brightdata_source import BrightDataSource, SourceFailedError, SourcePendingError
 from .sources.firecrawl_source import FirecrawlSource
 from .sources.youtube_source import YouTubeSource
+from .sources.public_sources import PublicSources, SOURCES as PUBLIC_SOURCES
 from .search_filters import PORTAL_KINDS, SECTORS, government_host, location_matches
 
 BD_SOURCES = ["linkedin", "indeed", "glassdoor"]
 WEB = "web"
-ALL_SOURCES = BD_SOURCES + [WEB]
+ALL_SOURCES = BD_SOURCES + [WEB] + list(PUBLIC_SOURCES)
 MODALITIES = ("remote", "hybrid", "onsite")
 COUNTRY_NAMES = {"MX": "México", "AR": "Argentina", "CO": "Colombia", "CL": "Chile", "PE": "Perú", "BR": "Brasil",
                  "UY": "Uruguay", "EC": "Ecuador", "CR": "Costa Rica", "GT": "Guatemala", "PA": "Panamá",
                  "DO": "República Dominicana", "BO": "Bolivia", "PY": "Paraguay", "VE": "Venezuela",
                  "US": "Estados Unidos"}
 SOURCE_LABELS = {"linkedin": "LinkedIn", "indeed": "Indeed", "glassdoor": "Glassdoor", WEB: "Portales de empleo de la región"}
+SOURCE_LABELS.update({key: spec.label for key, spec in PUBLIC_SOURCES.items()})
+SOURCE_LABELS.update({f"api:{key}": spec.label for key, spec in PUBLIC_SOURCES.items()})
 MAX_DESC = 20_000
 
 # Etapas típicas de un proceso de selección. El usuario elige cuáles tiene su proceso y cuáles preparar.
@@ -93,7 +96,7 @@ def run_id_of(exc: BaseException) -> str | None:
 
 
 class Lazarus:
-    def __init__(self, cfg: dict, claude=None, brightdata=None, firecrawl=None):
+    def __init__(self, cfg: dict, claude=None, brightdata=None, firecrawl=None, public_sources=None):
         self.cfg = cfg
         self.db = DB(cfg["paths"]["db"])
         self.log = RunLogger(self.db, cfg["paths"]["logs"], debug=cfg["logging"]["debug"],
@@ -108,6 +111,7 @@ class Lazarus:
         self.brightdata = brightdata
         self.firecrawl = firecrawl
         self.youtube_http = None  # cliente httpx de YouTube; los tests lo reemplazan
+        self.public_sources = public_sources or PublicSources(self.db)
         self.apply_settings()
         self._seed_domains()
         # Recalcula datos antiguos una vez para aplicar equivalencias nuevas sin otra llamada a IA.
@@ -317,7 +321,7 @@ class Lazarus:
         return [d["host"] for d in self.selected_domains(country)]
 
     # -------------------------------------------------------------- fuentes
-    def source_status(self) -> dict:
+    def source_status(self, modalities=None, sector="general") -> dict:
         st = usage.status(self.db, self.cfg)
         out = {}
         for s in BD_SOURCES:
@@ -329,6 +333,9 @@ class Lazarus:
         if ok and st["firecrawl"]["blocked"]:
             ok, why = False, "Se agotó el plan del mes para portales de empleo"
         out[WEB] = {"ok": ok, "why": why}
+        for source in PUBLIC_SOURCES:
+            ok, why = PublicSources.compatible(source, modalities, sector)
+            out[source] = {"ok": ok, "why": why}
         return out
 
     def estimate(self, sources: list[str], max_pages: int | None = None, locations: int = 1,
@@ -348,7 +355,7 @@ class Lazarus:
                modalities: list[str] | None = None, part_time: bool = False,
                zones: list[str] | None = None, include_location_in_query: bool = True,
                strict_location: bool = False, sector: str = "general", include_agencies: bool = True,
-               include_government: bool = False, prefer_specialists: bool = True) -> dict:
+               include_government: bool = False, prefer_specialists: bool = True, public_limit: int = 25) -> dict:
         keyword, location, country = keyword.strip(), location.strip(), country.strip().upper()
         level = level if level in scoring.LEVELS else None
         freshness = freshness if freshness in normalize.FRESHNESS_DAYS else None
@@ -363,6 +370,8 @@ class Lazarus:
             raise ValueError("Elige un área de búsqueda válida.")
         if not keyword or not sources:
             raise ValueError("Escribe un puesto y elige al menos una fuente.")
+        if not isinstance(public_limit, int) or not 1 <= public_limit <= 100:
+            raise ValueError("Elige entre 1 y 100 vacantes por fuente directa.")
         if strict_location and not remote and not (location or zones):
             raise ValueError("Indica una ciudad o zona para buscar trabajo presencial o híbrido.")
         locations = [f"{z}, {location}" if location else z for z in zones] if zones else [location]
@@ -375,7 +384,8 @@ class Lazarus:
                    "strict_location": bool(strict_location), "sector": sector,
                    "include_agencies": bool(include_agencies), "include_government": bool(include_government),
                    "prefer_specialists": bool(prefer_specialists), "hosts": hosts if WEB in sources else [],
-                   "all_portals": bool(all_portals), "max_pages": max_pages or self.cfg["firecrawl"]["max_scrapes"]}
+                   "all_portals": bool(all_portals), "max_pages": max_pages or self.cfg["firecrawl"]["max_scrapes"],
+                   "public_limit": public_limit}
         params = {"keyword": keyword, "location": location, "country": country, "sources": sorted(sources),
                   "remote": remote, "level": level, "freshness": freshness, "modalities": modalities,
                   "part_time": bool(part_time), "options_json": json.dumps(options, ensure_ascii=False, sort_keys=True)}
@@ -392,7 +402,7 @@ class Lazarus:
                 " part_time, run_id, created_at, options_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (keyword, location, country, json.dumps(sorted(sources)), int(remote), level, freshness,
                  json.dumps(modalities) if modalities else None, int(bool(part_time)), run.id, now(), params["options_json"])).lastrowid
-            status = self.source_status()
+            status = self.source_status(modalities, sector)
             if not country:
                 status["indeed"] = {"ok": False, "why": "Elige un país concreto para buscar en Indeed."}
             results: dict[str, dict] = {}
@@ -402,7 +412,8 @@ class Lazarus:
             def collect(source):
                 collected, units, diagnostics, warnings, pending = {}, 0, {}, [], []
                 completed = 0
-                for target in locations:
+                targets = [""] if source in PUBLIC_SOURCES and source != "getonbrd" else locations
+                for target in targets:
                     query = keyword
                     try:
                         if source in BD_SOURCES:
@@ -410,6 +421,9 @@ class Lazarus:
                                 query += f" {target}"
                             out = self.brightdata.search(source, query, target, country, run, False, level,
                                                          freshness, modalities, bool(part_time))
+                        elif source in PUBLIC_SOURCES:
+                            out = self.public_sources.search(source, keyword, target if include_location_in_query else "",
+                                country, run, modalities=modalities, limit=public_limit)
                         else:
                             where = (target if include_location_in_query else "") or COUNTRY_NAMES.get(country, "")
                             if len(modalities) == 1 and modalities[0] in ("remote", "hybrid"):
@@ -419,7 +433,8 @@ class Lazarus:
                             out = self.firecrawl.search(query, where, hosts, known | set(collected), run, max_pages,
                                                         preferred_hosts=preferred)
                         jobs, used = out[:2]
-                        usage.record(self.db, "firecrawl" if source == WEB else "brightdata", source, used, run.id)
+                        if source not in PUBLIC_SOURCES:
+                            usage.record(self.db, "firecrawl" if source == WEB else "brightdata", source, used, run.id)
                         units += used
                         completed += 1
                         collected.update((normalize.canonical_url(j.url), j) for j in jobs)
@@ -440,7 +455,8 @@ class Lazarus:
                     diagnostics["pending_snapshots"] = pending
                 if warnings:
                     diagnostics["warnings"] = warnings
-                return list(collected.values()), units, diagnostics
+                jobs = list(collected.values())
+                return jobs[:public_limit] if source in PUBLIC_SOURCES else jobs, units, diagnostics
 
             with ThreadPoolExecutor(max_workers=4) as ex:
                 for s in sources:
@@ -572,6 +588,17 @@ class Lazarus:
             return {**counts, "total": len(jobs), "run_id": run.id}
 
     def _save_analysis(self, job: dict, a: dict) -> str:
+        if job["source"].startswith("api:"):
+            meta = json.loads(job.get("raw_json") or "{}").get("_lazarus", {})
+            a = dict(a)
+            if meta.get("modality") in MODALITIES:
+                a["modality"] = meta["modality"]
+            # La IA no puede convertir una región o una ubicación desconocida en un país confirmado.
+            a["country"] = job.get("country")
+            employment = normalize.norm_text(meta.get("employment_type"))
+            types = {"full time": "full_time", "part time": "part_time", "contract": "contract", "internship": "internship"}
+            if employment in types:
+                a["employment_type"] = types[employment]
         sal = a.get("salary") or {}
         self.db.execute(
             "INSERT OR REPLACE INTO job_analysis (job_id, is_job_posting, skills_required_json, skills_nice_json,"
@@ -636,7 +663,7 @@ class Lazarus:
             return []
         sql = ("SELECT m.id AS match_id, m.score, m.breakdown_json, m.reasons_json, j.id AS job_id, j.title,"
                " j.company, j.location, j.country, j.url, j.source, j.closed, a.modality, a.seniority, a.language,"
-               " a.employment_type, a.city, a.country AS analysis_country,"
+               " a.employment_type, a.city, a.country AS analysis_country, j.raw_json,"
                " a.posted_on, t.status AS tracking"
                " FROM match m JOIN job j ON j.id = m.job_id JOIN job_analysis a ON a.job_id = j.id"
                " LEFT JOIN job_tracking t ON t.job_id = j.id"
@@ -695,10 +722,21 @@ class Lazarus:
                         (location_matches(targets, r["city"], r["location"])
                          and (not srow.get("country") or
                               (r["analysis_country"] or r["country"] or "").upper() == srow["country"]))]
+        ranked = []
         for r in rows:
+            raw = json.loads(r.pop("raw_json") or "{}") if r["source"].startswith("api:") else {}
+            r.pop("raw_json", None)
+            expires = raw.get("_lazarus", {}).get("expires_at")
+            if expires and datetime.fromisoformat(expires) <= datetime.now(timezone.utc):
+                r["closed"] = 1
+                self.db.execute("UPDATE job SET closed = 1 WHERE id = ?", (r["job_id"],))
+                if not include_closed:
+                    continue
+            r["location_unconfirmed"] = raw.get("_lazarus", {}).get("eligibility") == "unknown"
             r["breakdown"] = json.loads(r.pop("breakdown_json"))
             r["reasons"] = json.loads(r.pop("reasons_json")) if r["reasons_json"] else None
-        return rows
+            ranked.append(r)
+        return ranked
 
     def explain(self, match_ids: list[int], search_id: int | None = None) -> dict:
         cv = self.active_cv()
