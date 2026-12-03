@@ -1,5 +1,11 @@
 [claude]
 binary = "claude"
+model = "sonnet"            # sonnet | haiku | opus | claude-fable-5-2 | default. Se cambia en Configuración.
+bulk_model = ""             # modelo para revisar vacantes (una llamada por vacante). Vacío = el mismo que model.
+compact_system_prompt = true  # reemplaza el prompt de sistema de Claude Code por uno corto (menos tokens)
+retry_bulk = false          # no reintentar solas las vacantes que fallan: Lazarus pregunta antes
+max_job_chars = 8000        # caracteres de cada vacante que se envían a Claude
+title_filter = true         # no revisar con Claude vacantes cuyo título no se relaciona con el puesto
 timeout_s = 120
 long_timeout_s = 360   # plan de entrevistas, CV a medida, investigación de empresa, cartas
 retries = 1

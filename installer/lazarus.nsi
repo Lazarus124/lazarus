@@ -35,7 +35,7 @@ VIAddVersionKey "LegalCopyright" "Proyecto AWS re/Start"
 !define MUI_UNICON "lazarus.ico"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "Instalar Lazarus ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "Lazarus busca vacantes, las compara con su CV y escribe cartas de presentación.$\r$\n$\r$\nLa instalación no necesita permisos de administrador. Incluye Python y todas las librerías.$\r$\n$\r$\nRequisito aparte: Claude Code instalado. El inicio de sesión se hace desde Lazarus.$\r$\n$\r$\nSi Lazarus está abierto, el instalador lo cierra."
+!define MUI_WELCOMEPAGE_TEXT "Lazarus busca vacantes, las compara con su CV y escribe cartas de presentación.$\r$\n$\r$\nLa instalación no necesita permisos de administrador. Incluye Python y todas las librerías.$\r$\n$\r$\nRequisito: Claude Code. Al terminar, el instalador verifica si este equipo lo tiene y, si falta, ofrece instalarlo. El inicio de sesión se hace desde Lazarus.$\r$\n$\r$\nSi Lazarus está abierto, el instalador lo cierra."
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_FUNCTION LaunchLazarus
 !define MUI_FINISHPAGE_RUN_TEXT "Abrir Lazarus"
@@ -53,6 +53,41 @@ VIAddVersionKey "LegalCopyright" "Proyecto AWS re/Start"
   nsExec::Exec `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Get-Process python,pythonw -ErrorAction SilentlyContinue | Where-Object { $$_.Path -like '$INSTDIR\python\*' } | Stop-Process -Force"`
   Pop $1
   Sleep 1500
+!macroend
+
+;-------------------------------------------------------------- verificación de Claude Code
+; Corre lazarus.preflight con el Python incluido. No consume el plan de Claude.
+; Códigos: 0 listo · 10 falta Claude Code · 11 versión antigua · 12 sin sesión · 13 no se pudo verificar.
+!macro RUN_PREFLIGHT
+  nsExec::ExecToStack `"$INSTDIR\python\python.exe" -E -s -c "import sys; sys.path.insert(0, sys.argv[1]); from lazarus.preflight import main; sys.exit(main([]))" "$INSTDIR\app"`
+  Pop $2  ; código de salida
+  Pop $3  ; diagnóstico
+  DetailPrint "$3"
+!macroend
+
+!macro CHECK_CLAUDE
+  DetailPrint "Verificando que este equipo tenga Claude Code..."
+  !insertmacro RUN_PREFLIGHT
+  ${If} $2 == 10
+    MessageBox MB_YESNO|MB_ICONEXCLAMATION "Este equipo no tiene Claude Code. Lazarus lo necesita para analizar el CV y las vacantes.$\r$\n$\r$\n¿Instalarlo ahora? Se usa el instalador oficial de Anthropic (claude.ai/install.ps1), sin permisos de administrador.$\r$\n$\r$\nSi eliges No, Lazarus se instala igual y puedes instalar Claude Code más tarde." /SD IDNO IDNO claude_install_skipped
+    DetailPrint "Instalando Claude Code (puede tardar unos minutos)..."
+    nsExec::ExecToLog `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "irm https://claude.ai/install.ps1 | iex"`
+    Pop $4
+    !insertmacro RUN_PREFLIGHT
+    claude_install_skipped:
+  ${EndIf}
+  ${If} $2 == 0
+    DetailPrint "Claude Code está listo."
+  ${ElseIf} $2 == 10
+    MessageBox MB_ICONEXCLAMATION "Lazarus quedó instalado, pero este equipo todavía no tiene Claude Code.$\r$\n$\r$\nInstálalo desde PowerShell con:$\r$\nirm https://claude.ai/install.ps1 | iex$\r$\n$\r$\nMás información: https://code.claude.com/docs/en/setup" /SD IDOK
+  ${ElseIf} $2 == 11
+    MessageBox MB_ICONEXCLAMATION "La versión de Claude Code de este equipo es antigua para Lazarus.$\r$\n$\r$\nActualízala abriendo una terminal y ejecutando: claude update$\r$\n$\r$\n$3" /SD IDOK
+  ${ElseIf} $2 == 12
+    MessageBox MB_ICONINFORMATION "Claude Code está instalado. Falta iniciar sesión: al abrir Lazarus, usa «Iniciar sesión en Claude».$\r$\n$\r$\nSe necesita un plan Pro, Max, Team o Enterprise de Claude." /SD IDOK
+  ${Else}
+    MessageBox MB_ICONEXCLAMATION "No pude verificar Claude Code en este equipo. Lazarus quedó instalado; revisa la sección Configuración al abrirlo.$\r$\n$\r$\n$3" /SD IDOK
+  ${EndIf}
+  SetOutPath "$INSTDIR"
 !macroend
 
 Function LaunchLazarus
@@ -99,6 +134,8 @@ Section "Lazarus" SecMain
   CreateShortcut "$SMPROGRAMS\Lazarus\Lazarus.lnk" "$INSTDIR\python\pythonw.exe" '"$INSTDIR\app\launcher.py"' "$INSTDIR\lazarus.ico" 0 SW_SHOWNORMAL "" "Abrir Lazarus"
   CreateShortcut "$SMPROGRAMS\Lazarus\Desinstalar Lazarus.lnk" "$INSTDIR\Uninstall.exe"
   CreateShortcut "$DESKTOP\Lazarus.lnk" "$INSTDIR\python\pythonw.exe" '"$INSTDIR\app\launcher.py"' "$INSTDIR\lazarus.ico" 0 SW_SHOWNORMAL "" "Abrir Lazarus"
+
+  !insertmacro CHECK_CLAUDE
 
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "Software\Lazarus" "InstallDir" "$INSTDIR"

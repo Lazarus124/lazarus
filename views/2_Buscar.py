@@ -4,7 +4,7 @@ import streamlit as st
 from lazarus.services import BD_SOURCES, COUNTRY_NAMES, SOURCE_LABELS, WEB
 from lazarus.sources.public_sources import SOURCES as PUBLIC_SOURCES
 from lazarus.search_filters import PORTAL_KINDS, SECTORS
-from lazarus.ui import FRESHNESS, LEVEL_LABELS, actions, page, section
+from lazarus.ui import FRESHNESS, LEVEL_LABELS, actions, ask_retry, fmt_tokens, page, section
 
 app = page("Buscar empleo", "Elige qué buscas y dónde. La búsqueda sigue en segundo plano aunque cambies de página.")
 COUNTRIES = {"": "Cualquiera", **COUNTRY_NAMES}
@@ -31,6 +31,36 @@ section("Qué buscas", "manage_search")
 box = st.container(border=True)
 with box:
     keyword = st.text_input("Puesto o palabras clave", placeholder="Ejemplo: soporte cloud junior")
+
+
+def related_box(term: str) -> list[str]:
+    """Analiza el puesto y propone puestos similares (por ejemplo, SOC → Security Analyst)."""
+    term = term.strip()
+    if not term:
+        return []
+    failed = st.session_state.setdefault("related_failed", set())
+    info = app.related_titles(term)
+    if not info["ai"] and term not in failed:
+        try:
+            with st.spinner("Analizando el puesto para buscar también posiciones similares..."):
+                info = app.related_titles(term, use_ai=True)
+        except Exception:  # noqa: BLE001 - sin sesión de Claude se usan solo las equivalencias locales
+            failed.add(term)
+    if info.get("meaning"):
+        st.caption(f":material/psychology: {info['meaning']}")
+    picked = st.multiselect(
+        "Puestos similares que también se buscan", info["titles"], default=info["titles"],
+        key=f"related_{term.lower()}", accept_new_options=True,
+        placeholder="Agrega otros nombres del puesto",
+        help="Las empresas publican el mismo trabajo con nombres distintos. LinkedIn, Indeed y los portales "
+             "los buscan en una sola consulta (no aumenta el consumo). Quita los que no te interesen o escribe otros.")
+    if term in failed and not info["titles"]:
+        st.caption("No pude analizar el puesto con Claude. Puedes escribir nombres similares a mano.")
+    return picked
+
+
+with box:
+    related = related_box(keyword)
 c1, c2 = box.columns(2)
 location = c1.text_input("Ciudad o región", placeholder="Ejemplo: Buenos Aires, Guadalajara o Bogotá")
 country = c2.selectbox("País", list(COUNTRIES), format_func=COUNTRIES.get)
@@ -177,6 +207,10 @@ direct_count = sum(s in PUBLIC_SOURCES for s in chosen)
 if direct_count:
     st.caption(f"Los portales conectados pueden agregar hasta {public_limit * direct_count} vacantes para revisar con Claude. "
                "Algunos feeds solo incluyen publicaciones recientes. Las respuestas se reutilizan durante 1 a 6 horas.")
+title_filter = st.checkbox(
+    "Ahorrar consumo de Claude: no revisar vacantes que no tienen relación con el puesto", value=True,
+    help="Antes de enviar cada vacante a Claude, Lazarus descarta las que no mencionan el puesto ni los puestos "
+         "similares en el título, ni el término buscado en la descripción. Desmárcalo si buscas algo muy general.")
 force = st.checkbox("Buscar de nuevo aunque hice esta misma búsqueda hace poco", value=False)
 row = actions()
 go = row.button("Buscar", type="primary", icon=":material/search:")
@@ -202,7 +236,8 @@ if go:
         freshness=freshness, modalities=modalities, part_time=part_time, zones=zones,
         include_location_in_query=include_location, strict_location=True, sector=sector,
         include_agencies=include_agencies, include_government=include_government,
-        prefer_specialists=prefer_specialists, public_limit=public_limit)
+        prefer_specialists=prefer_specialists, public_limit=public_limit,
+        related_titles=related, title_filter=title_filter)
 
 
 @st.fragment(run_every=2)
@@ -232,12 +267,15 @@ def search_progress(task_id: str) -> None:
         else:
             st.success("Búsqueda terminada.")
         if t.summary.get("reused"):
-            st.write("Uso los resultados de la misma búsqueda que hiciste hace poco.")
+            st.write("Uso los resultados de la misma búsqueda que hiciste hace poco (sin consumo).")
         for s, r in t.results.items():
             if r["status"] == "ok":
                 msg = f"{SOURCE_LABELS[s]}: {r['found']} ofertas ({r['new']} nuevas)."
                 if r["found"] == 0:
                     msg += why_empty(r.get("diag", {}))
+                if r.get("diag", {}).get("off_topic"):
+                    msg += (f" Se descartaron {r['diag']['off_topic']} sin relación con el puesto, "
+                            "sin enviarlas a Claude.")
                 st.markdown((":green[:material/check_circle:] " if r["found"] else ":orange[:material/warning:] ") + msg)
                 for warning in r.get("diag", {}).get("warnings", []):
                     st.warning(warning)
@@ -254,7 +292,24 @@ def search_progress(task_id: str) -> None:
         a = t.summary.get("analysis")
         if a:
             st.write(f"Revisión: {a['ok']} ofertas útiles, {a['not_job']} páginas que no eran ofertas, "
-                     f"{a['duplicates']} repetidas, {a['failed']} que no se pudieron revisar.")
+                     f"{a['duplicates']} repetidas, {a['failed']} que no se pudieron revisar."
+                     + (f" Consumo de Claude: {fmt_tokens(a['tokens'])}." if a.get("tokens") else ""))
+        if not t.active and t.kind == "search":
+            failed_sources = [s for s, r in t.results.items() if r["status"] == "error"]
+            retry = actions()
+            if failed_sources and retry.button("Reintentar las fuentes con error", icon=":material/refresh:",
+                                               key=f"retry_src_{t.id}"):
+                ask_retry("sources", params=t.params, sources=failed_sources,
+                          labels=[SOURCE_LABELS[s] for s in failed_sources])
+                st.rerun(scope="app")
+            if t.search_id and app.analysis_estimate(t.search_id)["jobs"] and retry.button(
+                    "Reintentar las vacantes sin revisar", icon=":material/refresh:", key=f"retry_an_{t.id}"):
+                ask_retry("analysis", search_id=t.search_id)
+                st.rerun(scope="app")
+            if t.summary.get("reused") and retry.button("Buscar de nuevo de todos modos", icon=":material/refresh:",
+                                                        key=f"retry_rep_{t.id}"):
+                ask_retry("repeat", params=t.params)
+                st.rerun(scope="app")
         if not t.active and t.search_id:
             st.session_state["search_id"] = t.search_id
             row = actions()

@@ -1,7 +1,7 @@
 import streamlit as st
 
 from lazarus import __version__, usage
-from lazarus.claude_client import health
+from lazarus.claude_client import MODELS, health
 from lazarus.secrets import scheme
 from lazarus.services import BD_SOURCES, SOURCE_LABELS
 from lazarus.ui import SERVICE_LABELS, actions, claude_panel, page, section
@@ -60,7 +60,45 @@ if h["ok"]:
     claude_panel(app, key="config")
 else:
     st.error("Falta instalar Claude.", icon=":material/cancel:")
-    st.link_button("Descargar Claude", "https://claude.com/download", icon=":material/download:")
+    st.link_button("Cómo instalar Claude Code", "https://code.claude.com/docs/en/setup", icon=":material/download:")
+
+with st.container(border=True):
+    st.markdown("**Modelo de IA**")
+    st.caption("Qué modelo de Claude usa Lazarus. Los modelos más potentes consumen más del límite de uso "
+               "de tu suscripción. Sonnet es el recomendado para el uso diario.")
+    OTHER = "__otro__"
+    current = app.cfg["claude"].get("model") or "sonnet"
+    bulk = app.cfg["claude"].get("bulk_model") or ""
+    with st.form("modelo"):
+        options = list(MODELS) + [OTHER]
+        label = lambda k: "Otro (escribir el identificador)" if k == OTHER else MODELS[k]
+        choice = st.selectbox("Modelo principal", options, index=options.index(current if current in MODELS else OTHER),
+                              format_func=label,
+                              help="Se usa para leer el CV, explicar coincidencias, cartas, entrevistas y el tutor.")
+        bulk_opts = [""] + options
+        bulk_choice = st.selectbox(
+            "Modelo para revisar vacantes", bulk_opts,
+            index=bulk_opts.index(bulk if bulk in MODELS or not bulk else OTHER),
+            format_func=lambda k: "El mismo que el modelo principal" if k == "" else label(k),
+            help="La revisión hace una consulta por cada vacante encontrada: es lo que más consume. "
+                 "Haiku la hace bien y gasta mucho menos.")
+        custom = st.text_input("Identificador de modelo (solo para «Otro»)",
+                               value="" if current in MODELS else current, placeholder="claude-sonnet-5-5")
+        custom_bulk = st.text_input("Identificador para revisar vacantes (solo para «Otro»)",
+                                    value="" if bulk in MODELS or not bulk else bulk, placeholder="claude-haiku-5-5")
+        if st.form_submit_button("Guardar modelo", type="primary"):
+            main = custom.strip() if choice == OTHER else choice
+            second = custom_bulk.strip() if bulk_choice == OTHER else bulk_choice
+            if not main:
+                st.error("Escribe el identificador del modelo.")
+            else:
+                app.set_setting("claude.model", main)
+                app.set_setting("claude.bulk_model", second)
+                st.toast("Modelo guardado.", icon=":material/check_circle:")
+                st.rerun()
+    st.caption(f"En uso: **{app.cfg['claude']['model']}**"
+               + (f" · revisión de vacantes: **{app.cfg['claude']['bulk_model']}**" if app.cfg["claude"].get("bulk_model") else "")
+               + ". Usa «Probar conexión» para confirmar que tu plan incluye ese modelo.")
 
 # ------------------------------------------------------------------------- uso
 section("Uso del plan este mes", "data_usage")

@@ -37,9 +37,6 @@ SOURCES = {
     "jobicy": PublicSource("Jobicy", "https://jobicy.com/api/jobs"),
     "wwr": PublicSource("We Work Remotely", "https://weworkremotely.com/remote-jobs.rss"),
     "wwr_programming": PublicSource("We Work Remotely · Programación", "https://weworkremotely.com/categories/remote-programming-jobs.rss", technology=True),
-    "frontend": PublicSource("Remote Frontend Jobs", "https://www.remotefrontendjobs.com/feed.xml", technology=True),
-    "backend": PublicSource("Remote Backend Jobs", "https://www.remotebackendjobs.com/feed.xml", technology=True),
-    "java": PublicSource("Remote Java Jobs", "https://www.remotejavajobs.com/feed.xml", technology=True),
 }
 GETONBRD_FEED = "https://www.getonbrd.com/jobs/feed.xml"
 LATAM = set(COUNTRY_EN) - {"US"}
@@ -309,9 +306,7 @@ class PublicSources:
                 jobs.append(job)
         return jobs
 
-    def search(self, source: str, keyword: str, location: str, country: str, run, modalities=None, limit=25):
-        spec = SOURCES[source]
-        country = country.upper()
+    def _params(self, source: str, keyword: str, location: str, country: str, modalities) -> dict:
         params = {}
         if source == "getonbrd":
             params = {"query": f"{keyword} {location}".strip(), "per_page": 120,
@@ -328,18 +323,32 @@ class PublicSources:
         elif source == "jobicy":
             geo = "usa" if country == "US" else COUNTRY_EN.get(country, "latam").lower().replace(" ", "-")
             params = {"geo": geo, "count": 100}
-        with run.step(f"public_source.{source}", keyword=keyword, country=country) as st:
-            payload, cached = self._request(spec.url, params, spec.cache_hours, run)
-            try:
-                if source == "getonbrd":
-                    feed, _ = self._request(GETONBRD_FEED, {}, 1, run)
-                    jobs = self._getonbrd(json.loads(payload), feed)
-                elif source.startswith("wwr") or source in {"frontend", "backend", "java"}:
-                    jobs = self._rss_jobs(source, payload)
-                else:
-                    jobs = self._json_jobs(source, json.loads(payload))
-            except (ValueError, TypeError, AttributeError, KeyError) as exc:
-                raise SourceError("El formato del portal cambió y no se pudo leer.") from exc
+        return params
+
+    def search(self, source: str, keyword: str, location: str, country: str, run, modalities=None, limit=25,
+               related=None):
+        spec = SOURCES[source]
+        country = country.upper()
+        phrases = [keyword] + list(related or [])
+        # Get on Board y Himalayas buscan en el servidor: una consulta por puesto (sin costo, con caché).
+        # El resto devuelve un feed completo que se filtra localmente con todos los puestos.
+        queries = phrases[:4] if source in ("getonbrd", "himalayas") else [keyword]
+        with run.step(f"public_source.{source}", keyword=keyword, country=country, related=len(phrases) - 1) as st:
+            jobs, cached = [], True
+            for query in queries:
+                payload, was_cached = self._request(spec.url, self._params(source, query, location, country, modalities),
+                                                    spec.cache_hours, run)
+                cached = cached and was_cached
+                try:
+                    if source == "getonbrd":
+                        feed, _ = self._request(GETONBRD_FEED, {}, 1, run)
+                        jobs += self._getonbrd(json.loads(payload), feed)
+                    elif source.startswith("wwr"):
+                        jobs += self._rss_jobs(source, payload)
+                    else:
+                        jobs += self._json_jobs(source, json.loads(payload))
+                except (ValueError, TypeError, AttributeError, KeyError) as exc:
+                    raise SourceError("El formato del portal cambió y no se pudo leer.") from exc
             matched = []
             for job in jobs:
                 meta = job.raw["_lazarus"]
@@ -350,7 +359,7 @@ class PublicSources:
                 eligible = eligibility(country, meta["countries"] or job.location)
                 if eligible == "excluded":
                     continue
-                if not keyword_matches(keyword, f"{job.title} {job.description}"):
+                if not any(keyword_matches(p, f"{job.title} {job.description}") for p in phrases):
                     continue
                 meta["eligibility"] = eligible
                 matched.append(job)

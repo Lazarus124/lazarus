@@ -191,6 +191,7 @@ def page(title: str, subtitle: str | None = None, show_title: bool = True) -> La
     st.markdown(_CSS, unsafe_allow_html=True)
     app = get_app()
     sidebar(app)
+    retry_prompt(app)
     if show_title:
         header(title, subtitle, GROUPS.get(title))
     return app
@@ -326,7 +327,7 @@ def claude_panel(app: Lazarus, key: str = "main") -> bool:
             _start_login(binary)
         if test:
             with st.spinner("Probando..."):
-                r = test_call(binary)
+                r = test_call(binary, model=app.cfg["claude"].get("model"))
             (st.success if r["ok"] else st.error)(r["message"])
             if not r["ok"] and "auth" in r["message"].lower():
                 st.session_state["claude_auth"] = {**status, "logged_in": False}
@@ -365,3 +366,67 @@ def show_error(exc: BaseException, what: str) -> None:
 def run_note(run_id: str | None) -> None:
     if run_id:
         st.caption(f"Código de referencia: `{run_id[:8]}`")
+
+
+# ------------------------------------------------------------ reintentos con confirmación
+def fmt_tokens(n: int) -> str:
+    if n >= 1_000_000:
+        return f"{n / 1_000_000:.1f} millones de tokens"
+    if n >= 1000:
+        return f"{round(n / 1000):,} mil tokens".replace(",", ".")
+    return f"{n} tokens"
+
+
+def ask_retry(kind: str, **data) -> None:
+    """Pide confirmación antes de un reintento que consume tokens o plan. Se muestra en el próximo ciclo."""
+    st.session_state["retry_request"] = {"kind": kind, **data}
+
+
+def retry_prompt(app: Lazarus) -> None:
+    """Muestra el aviso de reintento pendiente, si hay uno. Llamar una vez por página."""
+    req = st.session_state.pop("retry_request", None)
+    if req:
+        _retry_dialog(app, req)
+
+
+@st.dialog("¿Quieres reintentar?", width="medium")
+def _retry_dialog(app: Lazarus, req: dict) -> None:
+    kind = req["kind"]
+    model = app.claude.model_for("extract_job") if hasattr(app.claude, "model_for") else ""
+    if kind == "analysis":
+        est = app.analysis_estimate(req["search_id"])
+        if not est["jobs"]:
+            st.info("No quedan vacantes pendientes de revisar.")
+            return
+        how = "según tus últimas revisiones" if est["measured"] else "estimado por el largo de las vacantes"
+        st.markdown(f"**{est['jobs']} vacantes** no se pudieron revisar. Reintentar usa Claude "
+                    f"({model}) una vez por vacante: cerca de **{fmt_tokens(est['tokens'])}** ({how}).")
+        st.caption("Si fallaron por un límite de uso de tu plan de Claude, conviene esperar antes de reintentar.")
+    elif kind == "sources":
+        names = req["labels"]
+        est = app.estimate(req["sources"], req["params"].get("max_pages"), max(1, len(req["params"].get("zones") or [])))
+        plan = app.cfg["usage"]
+        cost = []
+        if est["brightdata"]:
+            cost.append(f"hasta {est['brightdata'] / plan['brightdata_monthly']:.1%} del plan de LinkedIn, Indeed y Glassdoor")
+        if est["firecrawl"]:
+            cost.append(f"hasta {est['firecrawl'] / plan['firecrawl_monthly']:.1%} del plan de portales")
+        st.markdown(f"Fallaron estas fuentes: **{', '.join(names)}**. Buscar de nuevo en ellas"
+                    + (f" usa {' y '.join(cost)}" if cost else " no usa tus planes de búsqueda")
+                    + ", y Claude revisará las vacantes nuevas que aparezcan.")
+    else:  # repeat
+        st.markdown("Esta búsqueda ya se hizo hace poco y se usaron esos resultados **sin consumo**. "
+                    "Buscar de nuevo consulta otra vez las fuentes y Claude revisa las vacantes nuevas.")
+    row = actions()
+    if row.button("Sí, reintentar", type="primary", icon=":material/refresh:"):
+        if kind == "analysis":
+            app.retry_failed_analysis(req["search_id"])
+            app.worker.submit_analysis(req["search_id"])
+        else:
+            params = dict(req["params"], force=True)
+            if kind == "sources":
+                params["sources"] = req["sources"]
+            st.session_state["search_task"] = app.worker.submit_search(**params)
+        st.rerun()
+    if row.button("No, dejarlo así"):
+        st.rerun()

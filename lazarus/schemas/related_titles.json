@@ -1,0 +1,9 @@
+{
+  "type": "object",
+  "required": ["meaning", "titles"],
+  "properties": {
+    "meaning": {"type": "string"},
+    "titles": {"type": "array", "items": {"type": "string"}, "maxItems": 8}
+  },
+  "additionalProperties": false
+}

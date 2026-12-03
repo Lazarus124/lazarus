@@ -263,8 +263,58 @@ def test_long_tasks_get_longer_timeout_and_no_retry(tmp_path):
     calls.clear()
     with pytest.raises(ClaudeError) as ei:
         with log.run("analyze") as run:
-            c.run("extract_job", "<vacante>x</vacante>", run)
+            c.run("explain_match", "<vacante>x</vacante>", run)
     assert calls == [120, 120] and "120 segundos" in str(ei.value)
+    calls.clear()
+    # La revisión masiva no se reintenta sola: Lazarus pregunta antes de gastar más tokens.
+    with pytest.raises(ClaudeError):
+        with log.run("analyze") as run:
+            c.run("extract_job", "<vacante>x</vacante>", run)
+    assert calls == [120]
+
+
+def test_model_selection_and_compact_prompt_in_command():
+    c = ClaudeClient("claude", 5, 0, bulk_model="haiku")
+    cmd = c.command({}, c.model_for("cv_profile"))
+    assert cmd[cmd.index("--model") + 1] == "sonnet"
+    assert "--system-prompt" in cmd
+    cmd = c.command({}, c.model_for("extract_job"))
+    assert cmd[cmd.index("--model") + 1] == "haiku"
+    c.model, c.bulk_model, c.compact_prompt = "default", None, False
+    cmd = c.command({}, c.model_for("extract_job"))
+    assert "--model" not in cmd and "--system-prompt" not in cmd
+
+
+def test_old_claude_without_system_prompt_option_falls_back(tmp_path):
+    import json
+    seen = []
+
+    def runner(cmd, input=None, **kw):
+        seen.append(list(cmd))
+        if "--system-prompt" in cmd:
+            return type("P", (), {"returncode": 1, "stdout": "", "stderr": "error: unknown option '--system-prompt'"})()
+        out = {"structured_output": {"ok": True}, "usage": {"input_tokens": 10, "output_tokens": 3}}
+        return type("P", (), {"returncode": 0, "stdout": json.dumps(out), "stderr": ""})()
+
+    import lazarus.claude_client as cc
+    log = RunLogger(DB(tmp_path / "t.db"), tmp_path / "logs")
+    c = ClaudeClient("claude", 5, 0, runner=runner)
+    orig = cc.load_schema
+    cc.load_schema = lambda task: {"type": "object"}
+    try:
+        with log.run("cv") as run:
+            assert c.run("cv_profile", "x", run) == {"ok": True}
+    finally:
+        cc.load_schema = orig
+    assert len(seen) == 2 and "--system-prompt" not in seen[1] and not c.compact_prompt
+
+
+def test_settings_change_model(make_app):
+    app = make_app()
+    assert app.claude.model == "sonnet" and app.claude.bulk_model is None
+    app.set_setting("claude.model", "opus")
+    app.set_setting("claude.bulk_model", "haiku")
+    assert app.claude.model == "opus" and app.claude.model_for("extract_job") == "haiku"
 
 
 def test_linkedin_experience_level_input():

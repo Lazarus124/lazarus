@@ -206,11 +206,11 @@ def test_direct_sources_default_to_compatible_and_allow_deselection(make_app, mo
         assert next(c for c in at.checkbox if c.label == spec.label).value
     area = next(s for s in at.selectbox if s.label == "Área del trabajo")
     area.set_value("health").run()
-    frontend = next(c for c in at.checkbox if c.label == "Remote Frontend Jobs")
+    frontend = next(c for c in at.checkbox if c.label == "We Work Remotely · Programación")
     assert frontend.disabled and not frontend.value
     next(s for s in at.selectbox if s.label == "Área del trabajo").set_value("general").run()
-    frontend = next(c for c in at.checkbox if c.label == "Remote Frontend Jobs")
+    frontend = next(c for c in at.checkbox if c.label == "We Work Remotely · Programación")
     assert frontend.value and not frontend.disabled
     frontend.set_value(False).run()
-    assert not next(c for c in at.checkbox if c.label == "Remote Frontend Jobs").value
+    assert not next(c for c in at.checkbox if c.label == "We Work Remotely · Programación").value
     assert not at.exception, at.exception

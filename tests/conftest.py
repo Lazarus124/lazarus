@@ -88,6 +88,9 @@ def fake_outputs(stdin: str) -> dict:
                           {"id": "otra", "picks": [{"n": 1, "why": "Tarea que no existe"}]}]}
     if stdin.startswith("Eres Lazarus, un zorro tutor") and "Acompañas" in stdin:
         return {"reply": "¡Bien! Sigue con la semana 2.", "search_queries": ["terraform vpc"]}
+    if stdin.startswith("Eres un reclutador técnico"):
+        return {"meaning": "Centro de operaciones de seguridad.",
+                "titles": ["SOC Analyst", "Security Analyst", "Analista SOC", "soc"]}
     raise AssertionError("prompt desconocido")
 
 
@@ -155,6 +158,7 @@ def cfg(tmp_path):
     c = config.load(data_dir=tmp_path / "data")
     c["keys"] = {"firecrawl": "fc-test", "brightdata": "bd-test"}  # simula keys de .env
     c["logging"]["debug"] = False
+    c["claude"]["title_filter"] = False  # las pruebas antiguas usan títulos genéricos; el filtro tiene sus propias pruebas
     return c
 
 

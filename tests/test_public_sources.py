@@ -35,9 +35,6 @@ def responses():
             "companyName": "Acme", "jobDescription": "Python AWS Linux.", "jobGeo": "LATAM", "jobType": ["Full-Time"], "pubDate": today}]},
         "wwr": rss("weworkremotely.com", "Acme: Python developer"),
         "wwr_programming": rss("weworkremotely.com", "Acme: Python developer"),
-        "frontend": rss("www.remotefrontendjobs.com", "Python developer at Acme"),
-        "backend": rss("www.remotebackendjobs.com", "Python developer at Acme"),
-        "java": rss("www.remotejavajobs.com", "Python developer at Acme"),
     }
 
 
@@ -70,7 +67,7 @@ def test_each_source_maps_original_links_and_uses_cache(make_app, source):
         assert jobs[0].source == f"api:{source}"
         assert jobs[0].company == "Acme" and "Python" in jobs[0].description
         assert jobs[0].raw["_lazarus"]["modality"] == "remote"
-        if source.startswith("wwr") or source in {"frontend", "backend", "java", "himalayas", "getonbrd"}:
+        if source.startswith("wwr") or source in {"himalayas", "getonbrd"}:
             assert jobs[0].country == "AR"
         before = len(requests)
         again = app.public_sources.search(source, "Python", "", "AR", run, modalities=["remote"])
@@ -143,7 +140,7 @@ def test_pure_onsite_search_skips_remote_sources_and_includes_compatible_portals
     requests = connect(app)
     result = app.search("Python", "CABA", "AR", ["remoteok"], modalities=["onsite"], strict_location=True)
     assert result["results"]["remoteok"]["status"] == "skipped" and not requests
-    assert not app.source_status(["remote"], "health")["frontend"]["ok"]
+    assert not app.source_status(["remote"], "health")["wwr_programming"]["ok"]
     assert app.source_status(["onsite"], "technology")["getonbrd"]["ok"]
 
 
@@ -200,10 +197,10 @@ def test_refresh_updates_public_job_and_expiry_hides_old_matches(make_app):
 def test_xml_entities_and_external_links_are_rejected(make_app):
     app = make_app()
     data = responses()
-    data["frontend"] = '<!DOCTYPE rss [<!ENTITY bad SYSTEM "file:///etc/passwd">]><rss/>'
+    data["wwr_programming"] = '<!DOCTYPE rss [<!ENTITY bad SYSTEM "file:///etc/passwd">]><rss/>'
     connect(app, data)
     with app.log.run("search") as run, pytest.raises(SourceError, match="XML"):
-        app.public_sources.search("frontend", "Python", "", "AR", run)
+        app.public_sources.search("wwr_programming", "Python", "", "AR", run)
     data = responses()
     data["himalayas"]["jobs"][0]["guid"] = "javascript:alert(1)"
     connect(app, data)

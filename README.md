@@ -19,7 +19,7 @@ y muestra qué piden las empresas. Todo corre en la computadora del usuario. La 
 | Búsqueda | Bright Data (LinkedIn Jobs, Indeed, Glassdoor) y Firecrawl (lista configurable de portales: Computrabajo, OCC, Bumeran, Get on Board…). Sin duplicados. |
 | Ubicación | Ciudad o región y varias zonas/localidades libres. Obligatoria en la interfaz salvo búsqueda solo remota. Opción de agregar la ubicación al texto de búsqueda. |
 | Selección de portales | Área del trabajo, prioridad para portales especializados, consultoras regionales y opción de incluir bolsas gubernamentales. |
-| APIs y feeds públicos | Get on Board, Himalayas, Remote OK, Remotive, Jobicy, We Work Remotely y Remote Frontend/Backend/Java Jobs. Sin claves ni consumo de Bright Data/Firecrawl. |
+| APIs y feeds públicos | Get on Board, Himalayas, Remote OK, Remotive, Jobicy y We Work Remotely (general y programación). Sin claves ni consumo de Bright Data/Firecrawl. |
 | Ranking | Claude analiza cada vacante. Python calcula un score de 0 a 100. Claude explica las 10 mejores. |
 | Carta | Claude escribe una carta con hechos del CV. El usuario la edita y la descarga en DOCX. |
 | Mercado | Top skills, brecha CV vs mercado, seniority, modalidad y salarios publicados. |
@@ -46,6 +46,32 @@ Decisiones principales:
 - **Claude sin herramientas** y en una carpeta temporal vacía. El texto de las vacantes es contenido externo.
 - **El CV solo sale hacia Claude.** Bright Data y Firecrawl solo reciben rol, ubicación y dominios.
 - **Datos fuera del repositorio** (`~/.lazarus`): base SQLite, logs y claves cifradas.
+
+### Cambios de la versión 0.9.0
+
+- **Fuentes**: se quitaron Remote Java Jobs, Remote Backend Jobs y Remote Frontend Jobs.
+- **Modelo de IA**: Lazarus ya no usa el modelo predeterminado de Claude Code (Fable). Por defecto usa
+  **Sonnet** (`--model sonnet`). En **Configuración → Modelo de IA** se elige entre Sonnet, Haiku, Opus,
+  Fable, el predeterminado de Claude Code u otro identificador. Se puede asignar un modelo aparte para
+  revisar vacantes (la tarea que más consume); Haiku es una buena opción.
+- **Menos tokens por búsqueda**:
+  - `claude -p` corre con un prompt de sistema corto (`--system-prompt`) en lugar del de Claude Code.
+    Si la versión instalada no admite la opción, Lazarus la desactiva sola.
+  - Cada vacante se envía compactada y con un máximo de 8.000 caracteres (`max_job_chars`).
+  - Antes de enviar una vacante a Claude se descartan las que no tienen relación con el puesto
+    (ni en el título ni en la descripción). Se puede desactivar en Buscar o con `title_filter`.
+  - La revisión de vacantes ya no se reintenta sola. Cuando algo falla, Lazarus muestra un aviso con
+    el consumo estimado (tokens, según el promedio real de las últimas revisiones) y pregunta si
+    reintentar. Lo mismo para fuentes con error y para repetir una búsqueda reciente.
+  - El resumen de la búsqueda muestra los tokens consumidos (si Claude Code los informa).
+- **Puestos similares**: el término buscado se analiza (diccionario local y, una vez por término,
+  Claude) y se proponen puestos equivalentes. Ejemplo: «SOC» → SOC Analyst, Security Analyst,
+  Analista SOC, Analista de Ciberseguridad. Se pueden quitar o agregar. LinkedIn, Indeed y los portales
+  los buscan en una sola consulta con `OR` (sin multiplicar el consumo); Get on Board y Himalayas
+  consultan cada puesto; los feeds se filtran con todos.
+- **Instalador**: al terminar verifica Claude Code con `python -m lazarus.preflight` (versión 2.1.41
+  o posterior y sesión iniciada, sin consumir el plan). Si falta, ofrece instalarlo con el instalador
+  oficial (`irm https://claude.ai/install.ps1 | iex`, sin permisos de administrador).
 
 ### Cambios de la versión 0.8.0
 
@@ -79,9 +105,8 @@ Remote Java Jobs usa `feed.xml` (la dirección `feed.xm` está incompleta).
 
 Referencias de los proveedores: [Get on Board](https://www.getonbrd.com/api-doc),
 [Himalayas](https://himalayas.app/docs/remote-jobs-api), [Remote OK](https://remoteok.com/api),
-[Remotive](https://github.com/remotive-com/remote-jobs-api), [Jobicy](https://github.com/Jobicy/remote-jobs-api),
-[We Work Remotely](https://weworkremotely.com/remote-job-rss-feed) y
-[Remote Frontend/Backend/Java Jobs](https://www.remotefrontendjobs.com/developers).
+[Remotive](https://github.com/remotive-com/remote-jobs-api), [Jobicy](https://github.com/Jobicy/remote-jobs-api) y
+[We Work Remotely](https://weworkremotely.com/remote-job-rss-feed).
 
 ### Cambios de la versión 0.7.1
 

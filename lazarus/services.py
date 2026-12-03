@@ -13,8 +13,8 @@ from datetime import datetime, timedelta, timezone
 
 import pandas as pd
 
-from . import normalize, scoring, usage
-from .claude_client import ClaudeAuthError, ClaudeClient, ClaudeError
+from . import job_titles, normalize, scoring, usage
+from .claude_client import DEFAULT_MODEL, ClaudeAuthError, ClaudeClient, ClaudeError
 from .config import load_domains_base
 from .cv_parser import extract_text
 from .db import DB, now
@@ -107,7 +107,9 @@ class Lazarus:
         self._injected = {"brightdata": brightdata is not None, "firecrawl": firecrawl is not None}
         c = cfg["claude"]
         self.claude = claude or ClaudeClient(c["binary"], c["timeout_s"], c["retries"],
-                                             long_timeout=c.get("long_timeout_s", 360))
+                                             long_timeout=c.get("long_timeout_s", 360),
+                                             compact_prompt=c.get("compact_system_prompt", True),
+                                             retry_bulk=c.get("retry_bulk", False))
         self.brightdata = brightdata
         self.firecrawl = firecrawl
         self.youtube_http = None  # cliente httpx de YouTube; los tests lo reemplazan
@@ -148,6 +150,14 @@ class Lazarus:
             self.cfg["claude"]["binary"] = binary
         if hasattr(self.claude, "binary"):
             self.claude.binary = self.cfg["claude"]["binary"]
+        for key, default in (("model", DEFAULT_MODEL), ("bulk_model", "")):
+            stored = self.get_setting(f"claude.{key}")
+            if stored is not None:
+                self.cfg["claude"][key] = stored
+            self.cfg["claude"].setdefault(key, default)
+        if hasattr(self.claude, "model"):
+            self.claude.model = self.cfg["claude"]["model"] or DEFAULT_MODEL
+            self.claude.bulk_model = self.cfg["claude"]["bulk_model"] or None
         if not self._injected["brightdata"]:
             self.brightdata = BrightDataSource(self.cfg["keys"]["brightdata"], self.cfg["brightdata"])
         if not self._injected["firecrawl"]:
@@ -348,6 +358,29 @@ class Lazarus:
             fc = (usage.firecrawl_search_credits(limit) * (2 if prefer_specialists else 1) + pages) * locations
         return {"brightdata": bd, "firecrawl": fc}
 
+    # ------------------------------------------------- puestos relacionados
+    def related_titles(self, keyword: str, use_ai: bool = False) -> dict:
+        """Puestos similares al término buscado. Diccionario local + sugerencia de Claude guardada.
+
+        Con use_ai=True consulta a Claude solo si ese término todavía no se analizó (una vez por término).
+        """
+        keyword = keyword.strip()
+        local = job_titles.static_related(keyword)
+        if not keyword:
+            return {"titles": [], "meaning": None, "ai": False}
+        key = "related_titles." + " ".join(job_titles.tokens(keyword))[:120]
+        cached = self.get_setting(key)
+        data = json.loads(cached) if cached else None
+        if data is None and use_ai:
+            with self.log.run("related_titles", {"keyword": keyword}) as run:
+                result = self.claude.run("related_titles", f"<puesto>\n{keyword[:200]}\n</puesto>", run)
+            data = {"titles": job_titles.clean(result.get("titles"), keyword), "meaning": result.get("meaning")}
+            self.db.execute("INSERT OR REPLACE INTO setting (key, value) VALUES (?,?)",
+                            (key, json.dumps(data, ensure_ascii=False)))
+        ai_titles = (data or {}).get("titles", [])
+        return {"titles": job_titles.clean(ai_titles + local, keyword), "meaning": (data or {}).get("meaning"),
+                "ai": data is not None}
+
     # ------------------------------------------------------------- búsqueda
     def search(self, keyword: str, location: str, country: str, sources: list[str], force: bool = False,
                all_portals: bool = False, max_pages: int | None = None, remote: bool = False,
@@ -355,8 +388,13 @@ class Lazarus:
                modalities: list[str] | None = None, part_time: bool = False,
                zones: list[str] | None = None, include_location_in_query: bool = True,
                strict_location: bool = False, sector: str = "general", include_agencies: bool = True,
-               include_government: bool = False, prefer_specialists: bool = True, public_limit: int = 25) -> dict:
+               include_government: bool = False, prefer_specialists: bool = True, public_limit: int = 25,
+               related_titles: list[str] | None = None, title_filter: bool | None = None) -> dict:
         keyword, location, country = keyword.strip(), location.strip(), country.strip().upper()
+        related = job_titles.clean(related_titles or [], keyword)
+        phrases = [keyword] + related
+        if title_filter is None:
+            title_filter = bool(self.cfg["claude"].get("title_filter", True))
         level = level if level in scoring.LEVELS else None
         freshness = freshness if freshness in normalize.FRESHNESS_DAYS else None
         if remote and not modalities:
@@ -385,7 +423,7 @@ class Lazarus:
                    "include_agencies": bool(include_agencies), "include_government": bool(include_government),
                    "prefer_specialists": bool(prefer_specialists), "hosts": hosts if WEB in sources else [],
                    "all_portals": bool(all_portals), "max_pages": max_pages or self.cfg["firecrawl"]["max_scrapes"],
-                   "public_limit": public_limit}
+                   "public_limit": public_limit, "related_titles": related, "title_filter": bool(title_filter)}
         params = {"keyword": keyword, "location": location, "country": country, "sources": sorted(sources),
                   "remote": remote, "level": level, "freshness": freshness, "modalities": modalities,
                   "part_time": bool(part_time), "options_json": json.dumps(options, ensure_ascii=False, sort_keys=True)}
@@ -414,7 +452,13 @@ class Lazarus:
                 completed = 0
                 targets = [""] if source in PUBLIC_SOURCES and source != "getonbrd" else locations
                 for target in targets:
+                    # LinkedIn, Indeed y los buscadores web aceptan OR: una sola consulta cubre los puestos
+                    # similares sin multiplicar el consumo. Glassdoor no lo admite: usa el término original.
                     query = keyword
+                    if related and source in ("linkedin", "indeed", WEB):
+                        query = job_titles.or_query(phrases)
+                        if include_location_in_query and target and source != WEB:
+                            query = f"({query})"
                     try:
                         if source in BD_SOURCES:
                             if include_location_in_query and target:
@@ -423,7 +467,7 @@ class Lazarus:
                                                          freshness, modalities, bool(part_time))
                         elif source in PUBLIC_SOURCES:
                             out = self.public_sources.search(source, keyword, target if include_location_in_query else "",
-                                country, run, modalities=modalities, limit=public_limit)
+                                country, run, modalities=modalities, limit=public_limit, related=related)
                         else:
                             where = (target if include_location_in_query else "") or COUNTRY_NAMES.get(country, "")
                             if len(modalities) == 1 and modalities[0] in ("remote", "hybrid"):
@@ -456,6 +500,11 @@ class Lazarus:
                 if warnings:
                     diagnostics["warnings"] = warnings
                 jobs = list(collected.values())
+                if title_filter and source not in PUBLIC_SOURCES:  # las fuentes directas ya filtran por texto
+                    kept = [j for j in jobs if job_titles.relevant(j.title, j.description, keyword, phrases)]
+                    if len(kept) < len(jobs):
+                        diagnostics["off_topic"] = len(jobs) - len(kept)
+                    jobs = kept
                 return jobs[:public_limit] if source in PUBLIC_SOURCES else jobs, units, diagnostics
 
             with ThreadPoolExecutor(max_workers=4) as ex:
@@ -558,11 +607,7 @@ class Lazarus:
             counts = {"ok": 0, "not_job": 0, "failed": 0, "duplicates": 0}
 
             def work(job):
-                data = (f"<vacante>\nFecha de hoy: {now()[:10]}\nPublicada: {job['posted_at'] or 'sin dato'}\n"
-                        f"Título: {job['title'] or ''}\nEmpresa: {job['company'] or ''}\n"
-                        f"Ubicación: {job['location'] or ''}\nURL: {job['url']}\n\n"
-                        f"{job['description'][:MAX_DESC]}\n</vacante>")
-                return self.claude.run("extract_job", data, run)
+                return self.claude.run("extract_job", self._job_block(job), run)
 
             with ThreadPoolExecutor(max_workers=self.cfg["claude"]["concurrency"]) as ex:
                 futs = {ex.submit(work, j): j for j in jobs}
@@ -584,8 +629,57 @@ class Lazarus:
             if cv:
                 with run.step("scoring.rescore") as st:
                     st.set(matches=self._rescore(cv["id"]))
-            run.emit("analyze_summary", **counts)
-            return {**counts, "total": len(jobs), "run_id": run.id}
+            tokens = self.run_tokens(run.id)
+            run.emit("analyze_summary", **counts, **tokens)
+            return {**counts, "total": len(jobs), "run_id": run.id, **tokens}
+
+    def _job_block(self, job: dict) -> str:
+        """Texto de la vacante para Claude: espacios compactados y largo acotado (menos tokens)."""
+        limit = int(self.cfg["claude"].get("max_job_chars") or MAX_DESC)
+        desc = re.sub(r"[ \t]+", " ", job["description"] or "")
+        desc = re.sub(r"\n\s*\n+", "\n\n", desc).strip()[:min(limit, MAX_DESC)]
+        return (f"<vacante>\nFecha de hoy: {now()[:10]}\nPublicada: {job['posted_at'] or 'sin dato'}\n"
+                f"Título: {job['title'] or ''}\nEmpresa: {job['company'] or ''}\n"
+                f"Ubicación: {job['location'] or ''}\nURL: {job['url']}\n\n{desc}\n</vacante>")
+
+    def run_tokens(self, run_id: str) -> dict:
+        """Tokens que informó Claude Code en las llamadas de una corrida."""
+        total = {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0}
+        for row in self.db.query("SELECT data_json FROM run_step WHERE run_id = ? AND name LIKE 'claude.%'", (run_id,)):
+            data = json.loads(row["data_json"] or "{}")
+            for k in total:
+                total[k] += int(data.get(k) or 0)
+        return {"tokens": total["input_tokens"] + total["output_tokens"] + total["cache_read_input_tokens"]}
+
+    def analysis_estimate(self, search_id: int, statuses: tuple[str, ...] = ("failed",)) -> dict:
+        """Cuántas vacantes se revisarían y cuántos tokens costaría, aproximadamente.
+
+        Usa el promedio real de las últimas revisiones si existe; si no, calcula por largo del texto.
+        """
+        marks = ",".join("?" * len(statuses))
+        jobs = self.db.query(
+            "SELECT j.* FROM job j JOIN search_result sr ON sr.job_id = j.id"
+            f" WHERE sr.search_id = ? AND j.duplicate_of IS NULL AND j.analysis_status IN ({marks})",
+            (search_id, *statuses))
+        history = []
+        for row in self.db.query("SELECT data_json FROM run_step WHERE name = 'claude.extract_job' AND status = 'ok'"
+                                 " ORDER BY id DESC LIMIT 50"):
+            d = json.loads(row["data_json"] or "{}")
+            used = sum(int(d.get(k) or 0) for k in ("input_tokens", "output_tokens", "cache_read_input_tokens"))
+            if used:
+                history.append(used)
+        if history:
+            per_job = sum(history) / len(history)
+            tokens = int(per_job * len(jobs))
+        else:  # ~4 caracteres por token + prompt, schema y respuesta
+            tokens = sum(len(self._job_block(j)) // 4 + 1500 for j in jobs)
+        return {"jobs": len(jobs), "tokens": tokens, "measured": bool(history)}
+
+    def retry_failed_analysis(self, search_id: int) -> int:
+        """Vuelve a poner en cola las vacantes que no se pudieron revisar. El usuario lo confirma antes."""
+        return self.db.execute(
+            "UPDATE job SET analysis_status = 'pending' WHERE analysis_status = 'failed'"
+            " AND id IN (SELECT job_id FROM search_result WHERE search_id = ?)", (search_id,)).rowcount
 
     def _save_analysis(self, job: dict, a: dict) -> str:
         if job["source"].startswith("api:"):

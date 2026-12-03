@@ -54,7 +54,7 @@ with c1.container(border=True, height="stretch"):
     st.markdown("**:material/smart_toy: Asistente de IA**")
     if not h["ok"]:
         st.markdown(":red[:material/cancel: Falta instalar Claude]")
-        st.link_button("Descargar Claude", "https://claude.com/download")
+        st.link_button("Cómo instalar Claude Code", "https://code.claude.com/docs/en/setup")
     elif claude_ok:
         st.markdown(":green[:material/check_circle: Conectado]")
         with st.popover("Opciones", icon=":material/more_horiz:"):

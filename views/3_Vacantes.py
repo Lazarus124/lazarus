@@ -4,7 +4,7 @@ import streamlit as st
 
 from lazarus.services import SOURCE_LABELS
 from lazarus.documents import cv_to_docx
-from lazarus.ui import (FRESHNESS, LEVEL_LABELS, MODALITY, SENIORITY, TRACK_LABELS, actions, age_label, chips,
+from lazarus.ui import (FRESHNESS, LEVEL_LABELS, MODALITY, SENIORITY, TRACK_LABELS, actions, age_label, ask_retry, chips,
                         open_folder, page, render_research, section, show_error, stats, task_box, tracking_buttons,
                         watch_tasks)
 
@@ -64,10 +64,8 @@ if sid:
     review_status(sid)
     failed = app.pending_count(sid) - pending
     if failed and not (app.worker.for_search(sid) and app.worker.for_search(sid).active):
-        if st.button(f"Reintentar {failed} ofertas que no se pudieron revisar"):
-            app.db.execute("UPDATE job SET analysis_status = 'pending' WHERE analysis_status = 'failed'"
-                           " AND id IN (SELECT job_id FROM search_result WHERE search_id = ?)", (sid,))
-            app.worker.submit_analysis(sid)
+        if st.button(f"Reintentar {failed} ofertas que no se pudieron revisar", icon=":material/refresh:"):
+            ask_retry("analysis", search_id=sid)  # avisa el consumo estimado antes de reintentar
             st.rerun()
 
 search = next((s for s in searches if s["id"] == sid), None)

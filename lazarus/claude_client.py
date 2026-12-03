@@ -22,6 +22,24 @@ HERE = Path(__file__).parent
 NO_WINDOW = {"creationflags": 0x08000000} if sys.platform == "win32" else {}
 DISALLOWED_TOOLS = "Bash,Edit,Write,Read,Glob,Grep,WebFetch,WebSearch,NotebookEdit,Task"
 
+# Modelos que se pueden elegir en Configuración. Los alias (sonnet, opus, haiku) siguen
+# a la última versión de cada familia; "default" deja que Claude Code use su predeterminado.
+MODELS = {
+    "sonnet": "Claude Sonnet · equilibrio entre calidad y consumo (recomendado)",
+    "haiku": "Claude Haiku · el más rápido y económico",
+    "opus": "Claude Opus · más calidad, más consumo",
+    "claude-fable-5-2": "Claude Fable · el más potente, el de mayor consumo",
+    "default": "Predeterminado de Claude Code",
+}
+DEFAULT_MODEL = "sonnet"
+# Tareas masivas: una llamada por vacante. Se pueden asignar a un modelo más económico.
+BULK_TASKS = {"extract_job"}
+# Instrucción de sistema corta: reemplaza la de Claude Code (larga y pensada para programar)
+# y ahorra miles de tokens por llamada. Las instrucciones de cada tarea van en el prompt.
+COMPACT_SYSTEM_PROMPT = ("Eres el motor de análisis de Lazarus. Sigue las instrucciones del mensaje y responde "
+                         "solo con el objeto JSON pedido.")
+UNKNOWN_OPTION = ("unknown option", "unrecognized option", "unknown argument")
+
 
 class ClaudeError(Exception):
     pass
@@ -29,6 +47,20 @@ class ClaudeError(Exception):
 
 class ClaudeAuthError(ClaudeError):
     """La sesión de Claude Code no es válida. Reintentar no sirve."""
+
+
+class UnsupportedOptionError(ClaudeError):
+    """La versión instalada de Claude Code no reconoce una opción opcional."""
+
+
+def token_usage(out: dict) -> dict:
+    """Tokens consumidos según la salida JSON de `claude -p` (si la versión los informa)."""
+    u = out.get("usage") if isinstance(out.get("usage"), dict) else {}
+    data = {k: u[k] for k in ("input_tokens", "output_tokens", "cache_read_input_tokens",
+                              "cache_creation_input_tokens") if isinstance(u.get(k), int)}
+    if isinstance(out.get("total_cost_usd"), (int, float)):
+        data["cost_usd"] = out["total_cost_usd"]
+    return data
 
 
 AUTH_HINT = "La sesión de Claude venció. Usa el botón «Iniciar sesión en Claude» y repite la acción."
@@ -80,35 +112,61 @@ class ClaudeClient:
                   "learning_plan", "learning_resources"}
 
     def __init__(self, binary: str = "claude", timeout: int = 120, retries: int = 1, runner=subprocess.run,
-                 long_timeout: int = 360):
+                 long_timeout: int = 360, model: str = DEFAULT_MODEL, bulk_model: str | None = None,
+                 compact_prompt: bool = True, retry_bulk: bool = False):
         self.binary = binary
         self.timeout = timeout
         self.long_timeout = long_timeout
         self.retries = retries
         self.runner = runner
+        self.model = model or DEFAULT_MODEL
+        self.bulk_model = bulk_model  # None = el mismo que model
+        self.compact_prompt = compact_prompt
+        # Las tareas masivas no se reintentan solas: el usuario decide si reintentar (gasta tokens).
+        self.retry_bulk = retry_bulk
 
-    def command(self, schema: dict) -> list[str]:
+    def model_for(self, task: str) -> str:
+        if task in BULK_TASKS and self.bulk_model:
+            return self.bulk_model
+        return self.model
+
+    def command(self, schema: dict, model: str | None = None) -> list[str]:
         exe = resolve_binary(self.binary) or self.binary
-        return [
+        cmd = [
             exe, "-p",
             "--output-format", "json",
             "--json-schema", json.dumps(schema, separators=(",", ":")),
             "--disallowedTools", DISALLOWED_TOOLS,
         ]
+        model = model if model is not None else self.model
+        if model and model != "default":
+            cmd += ["--model", model]
+        if self.compact_prompt:
+            cmd += ["--system-prompt", COMPACT_SYSTEM_PROMPT]
+        return cmd
 
     def run(self, task: str, data: str, run: Run) -> dict:
         prompt = load_prompt(task)
         schema = load_schema(task)
         stdin = f"{prompt}\n\n{data}"
-        cmd = self.command(schema)
+        model = self.model_for(task)
+        cmd = self.command(schema, model)
         long = task in self.LONG_TASKS
         timeout = max(self.timeout, self.long_timeout) if long else self.timeout
         last: Exception | None = None
-        attempts = self.retries + 1
+        attempts = 1 if task in BULK_TASKS and not self.retry_bulk else self.retries + 1
         for attempt in range(1, attempts + 1):
             try:
-                with run.step(f"claude.{task}", attempt=attempt, input_chars=len(stdin), timeout_s=timeout) as st:
-                    return self._call(cmd, stdin, st, run, task, attempt, schema, timeout)
+                with run.step(f"claude.{task}", attempt=attempt, input_chars=len(stdin), timeout_s=timeout,
+                              model=model) as st:
+                    try:
+                        return self._call(cmd, stdin, st, run, task, attempt, schema, timeout)
+                    except UnsupportedOptionError:
+                        # Claude Code antiguo sin --system-prompt: se desactiva y se repite sin contar intento.
+                        self.compact_prompt = False
+                        cmd = self.command(schema, model)
+                        st.set(compact_prompt="unsupported")
+                        return self._call(cmd, stdin, st, run, task, attempt, schema, timeout)
             except ClaudeAuthError:
                 raise
             except subprocess.TimeoutExpired as exc:
@@ -133,12 +191,15 @@ class ClaudeClient:
         st.set(exit_code=proc.returncode, output_chars=len(proc.stdout or ""))
         if proc.returncode != 0 and not proc.stdout:
             st.set(stderr_tail=(proc.stderr or "")[-2000:])
+            if self.compact_prompt and "--system-prompt" in cmd and any(
+                    m in (proc.stderr or "").lower() for m in UNKNOWN_OPTION):
+                raise UnsupportedOptionError(proc.stderr)
             raise ClaudeError(f"exit code {proc.returncode}")
         out = json.loads(proc.stdout)
         if not isinstance(out, dict):
             raise ClaudeError("la salida de claude no es un objeto JSON")
         st.set(duration_api_ms=out.get("duration_api_ms"), num_turns=out.get("num_turns"),
-               subtype=out.get("subtype"), out_keys=sorted(out.keys()))
+               subtype=out.get("subtype"), out_keys=sorted(out.keys()), **token_usage(out))
         if out.get("is_error"):
             # Con is_error, "result" trae el mensaje de error de Claude Code (login, límite de uso, API).
             message = str(out.get("result") or "").strip()[:500]
@@ -288,17 +349,22 @@ class LoginProcess:
             self.proc.kill()
 
 
-def test_call(binary: str = "claude", runner=subprocess.run, timeout: int = 90) -> dict:
-    """Llamada mínima real a `claude -p` para confirmar que la sesión funciona."""
+def test_call(binary: str = "claude", runner=subprocess.run, timeout: int = 90, model: str | None = None) -> dict:
+    """Llamada mínima real a `claude -p` para confirmar que la sesión (y el modelo elegido) funcionan."""
     exe = resolve_binary(binary)
     if not exe:
         return {"ok": False, "message": "No encuentro 'claude'."}
+    cmd = [exe, "-p", "--output-format", "json"]
+    if model and model != "default":
+        cmd += ["--model", model]
     try:
-        proc = runner([exe, "-p", "--output-format", "json"], input="Responde solo: ok", capture_output=True,
+        proc = runner(cmd, input="Responde solo: ok", capture_output=True,
                       text=True, encoding="utf-8", timeout=timeout, cwd=str(workdir()), **NO_WINDOW)
         out = json.loads(proc.stdout)
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "message": f"{type(exc).__name__}: {exc}"}
     if out.get("is_error"):
         return {"ok": False, "message": str(out.get("result") or "error sin detalle")[:300]}
-    return {"ok": True, "message": "Claude responde correctamente."}
+    used = out.get("modelUsage") if isinstance(out.get("modelUsage"), dict) else {}
+    suffix = f" Modelo: {', '.join(used)}." if used else ""
+    return {"ok": True, "message": "Claude responde correctamente." + suffix}
