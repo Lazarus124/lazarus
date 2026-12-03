@@ -47,6 +47,39 @@ Decisiones principales:
 - **El CV solo sale hacia Claude.** Bright Data y Firecrawl solo reciben rol, ubicación y dominios.
 - **Datos fuera del repositorio** (`~/.lazarus`): base SQLite, logs y claves cifradas.
 
+### Cambios de la versión 0.10.0
+
+- **Sin procesos huérfanos**: cada proceso que abre Lazarus (Claude Code incluido) queda registrado y se
+  cierra con todo su árbol. «Cerrar Lazarus» (ahora siempre visible) cierra todo de forma ordenada. Instalado,
+  Lazarus se cierra solo cuando no queda ninguna pestaña abierta ni tareas en curso durante 3 minutos
+  (`[app] auto_close_minutes`). El instalador y el desinstalador buscan y cierran el servidor, los Python que
+  ejecutan Lazarus (desde la carpeta instalada o desde otra) y los Claude Code que lanzó, aunque hayan
+  quedado huérfanos; si algo sigue abierto, avisan y permiten reintentar (`installer/stop_lazarus.ps1`).
+- **Resumen en Vacantes**: «Sobre un total de X vacantes encontradas, tu perfil tiene afinidad con Y», con el
+  detalle de revisadas, no ofertas, repetidas, sin revisar, ocultas por filtros y eliminadas. La afinidad se
+  cuenta desde `[search] affinity_min` (50). Si ninguna alcanza ese puntaje, aparece un aviso con lo que
+  más piden esas vacantes y accesos a Mi CV, Qué pide el mercado y el Tutor.
+- **Eliminar vacantes**: casillas en la tabla para elegir vacantes y eliminarlas. Se recuerdan por URL y por
+  puesto + empresa + país: no se vuelven a mostrar ni a revisar con Claude aunque otra búsqueda las traiga.
+  Se pueden restaurar desde el filtro de ocultas.
+- **Filtro de idioma**: en Buscar se indica el nivel de español, inglés y portugués (tomado del CV). Se
+  ocultan las vacantes que exigen como obligatorio un idioma o un nivel que no tienes. Claude ahora extrae
+  los idiomas requeridos y el área de cada vacante.
+- **Área del trabajo**: el área se elige junto al puesto y guía los puestos similares. En Tecnología, una
+  sigla ambigua como «SOC» se busca como «SOC Analyst» / «Analista SOC»; los títulos claramente de otra
+  área se descartan antes de Claude, y las vacantes que Claude clasifica en otra área (por ejemplo, SOC 2
+  de auditoría) no se muestran.
+- **Hora local**: logs (un archivo por día local, horas con su diferencia horaria), pantallas y el consumo
+  mensual usan la zona horaria del equipo. La base sigue guardando en UTC.
+- **Resultados en preparación**: se recuerdan solo las dos búsquedas más recientes; los resultados que el
+  proveedor ya no conserva se descartan con un aviso, y lo recuperado pasa por los mismos filtros.
+- **Plantillas de búsqueda**: «Guardar estos filtros como plantilla» y «Cargar». Los períodos («Última
+  semana») se cuentan desde el día en que buscas.
+- **Remuneración en Preparar entrevista**: busca encuestas y portales de sueldos de los últimos 6 meses
+  (Firecrawl) y sueldos publicados en vacantes similares; Claude propone el rango bruto y cuánto pedir, con
+  las fuentes. Selector de moneda con conversión (cotización oficial de referencia de ExchangeRate-API,
+  guardada 12 horas).
+
 ### Cambios de la versión 0.9.0
 
 - **Fuentes**: se quitaron Remote Java Jobs, Remote Backend Jobs y Remote Frontend Jobs.

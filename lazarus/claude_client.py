@@ -10,6 +10,8 @@ import os
 import re
 import shutil
 import subprocess
+
+from . import lifecycle
 import sys
 import tempfile
 import threading
@@ -111,7 +113,7 @@ class ClaudeClient:
     LONG_TASKS = {"interview_prep", "interview_stage", "tailor_cv", "company_research", "cover_letter",
                   "learning_plan", "learning_resources"}
 
-    def __init__(self, binary: str = "claude", timeout: int = 120, retries: int = 1, runner=subprocess.run,
+    def __init__(self, binary: str = "claude", timeout: int = 120, retries: int = 1, runner=lifecycle.run,
                  long_timeout: int = 360, model: str = DEFAULT_MODEL, bulk_model: str | None = None,
                  compact_prompt: bool = True, retry_bulk: bool = False):
         self.binary = binary
@@ -274,7 +276,7 @@ def validate(value, schema: dict, path: str = "$") -> list[str]:
     return errors
 
 
-def health(binary: str = "claude", runner=subprocess.run) -> dict:
+def health(binary: str = "claude", runner=lifecycle.run) -> dict:
     """Comprueba que la CLI existe y responde a --version."""
     exe = resolve_binary(binary)
     if not exe:
@@ -293,7 +295,7 @@ def health(binary: str = "claude", runner=subprocess.run) -> dict:
 
 
 # ------------------------------------------------------------------ sesión de Claude Code
-def auth_status(binary: str = "claude", runner=subprocess.run) -> dict:
+def auth_status(binary: str = "claude", runner=lifecycle.run) -> dict:
     """Estado de la sesión con `claude auth status --json` (sin consumo). Requiere Claude Code 2.1.41+."""
     exe = resolve_binary(binary)
     if not exe:
@@ -320,7 +322,7 @@ def auth_status(binary: str = "claude", runner=subprocess.run) -> dict:
 class LoginProcess:
     """`claude auth login` en segundo plano: abre el navegador y espera la aprobación del usuario."""
 
-    def __init__(self, binary: str = "claude", popen=subprocess.Popen):
+    def __init__(self, binary: str = "claude", popen=lifecycle.popen):
         exe = resolve_binary(binary)
         if not exe:
             raise ClaudeError("No encuentro 'claude'. Instala Claude Code.")
@@ -349,7 +351,7 @@ class LoginProcess:
             self.proc.kill()
 
 
-def test_call(binary: str = "claude", runner=subprocess.run, timeout: int = 90, model: str | None = None) -> dict:
+def test_call(binary: str = "claude", runner=lifecycle.run, timeout: int = 90, model: str | None = None) -> dict:
     """Llamada mínima real a `claude -p` para confirmar que la sesión (y el modelo elegido) funcionan."""
     exe = resolve_binary(binary)
     if not exe:

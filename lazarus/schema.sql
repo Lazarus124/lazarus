@@ -76,6 +76,8 @@ CREATE TABLE IF NOT EXISTS job_analysis (
     salary_period TEXT,
     posted_on TEXT,             -- fecha de publicación (AAAA-MM-DD) si se conoce
     employment_type TEXT,       -- full_time | part_time | contract | internship | unknown
+    job_area TEXT,              -- technology | administration | sales | industry | health | education | other
+    languages_json TEXT,        -- idiomas que pide: [{language, level, mandatory}]
     created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS match (
@@ -185,6 +187,11 @@ CREATE TABLE IF NOT EXISTS job_tracking (
     applied_at TEXT,
     files_json TEXT,            -- copias guardadas en la carpeta de aplicaciones
     updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS discarded_job (
+    key TEXT PRIMARY KEY,       -- url:<url canónica> o fp:<título|empresa|país> de una vacante eliminada
+    job_id INTEGER,
+    created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS learning_plan (
     id INTEGER PRIMARY KEY,

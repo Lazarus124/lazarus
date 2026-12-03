@@ -1,32 +1,209 @@
 {
   "type": "object",
-  "required": ["is_job_posting", "title", "company", "country", "city", "modality", "seniority",
-               "skills_required", "skills_nice", "years_min", "language", "salary", "posted_days_ago", "is_closed", "employment_type"],
+  "required": [
+    "is_job_posting",
+    "title",
+    "company",
+    "country",
+    "city",
+    "modality",
+    "seniority",
+    "skills_required",
+    "skills_nice",
+    "years_min",
+    "language",
+    "salary",
+    "posted_days_ago",
+    "is_closed",
+    "employment_type",
+    "job_area",
+    "languages_required"
+  ],
   "properties": {
-    "is_job_posting": {"type": "boolean"},
-    "title": {"type": ["string", "null"]},
-    "company": {"type": ["string", "null"]},
-    "country": {"type": ["string", "null"]},
-    "city": {"type": ["string", "null"]},
-    "modality": {"type": "string", "enum": ["remote", "hybrid", "onsite", "unknown"]},
-    "seniority": {"type": "string", "enum": ["intern", "junior", "mid", "senior", "lead", "unknown"]},
-    "skills_required": {"type": "array", "items": {"type": "string"}},
-    "skills_nice": {"type": "array", "items": {"type": "string"}},
-    "years_min": {"type": ["integer", "null"]},
-    "posted_days_ago": {"type": ["integer", "null"], "minimum": 0},
-    "is_closed": {"type": "boolean"},
-    "employment_type": {"type": "string", "enum": ["full_time", "part_time", "contract", "internship", "unknown"]},
-    "language": {"type": ["string", "null"], "enum": ["es", "pt", "en", null]},
+    "is_job_posting": {
+      "type": "boolean"
+    },
+    "title": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "company": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "country": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "city": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "modality": {
+      "type": "string",
+      "enum": [
+        "remote",
+        "hybrid",
+        "onsite",
+        "unknown"
+      ]
+    },
+    "seniority": {
+      "type": "string",
+      "enum": [
+        "intern",
+        "junior",
+        "mid",
+        "senior",
+        "lead",
+        "unknown"
+      ]
+    },
+    "skills_required": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "skills_nice": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "years_min": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "posted_days_ago": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "is_closed": {
+      "type": "boolean"
+    },
+    "employment_type": {
+      "type": "string",
+      "enum": [
+        "full_time",
+        "part_time",
+        "contract",
+        "internship",
+        "unknown"
+      ]
+    },
+    "language": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "es",
+        "pt",
+        "en",
+        null
+      ]
+    },
     "salary": {
-      "type": ["object", "null"],
-      "required": ["min", "max", "currency", "period"],
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "min",
+        "max",
+        "currency",
+        "period"
+      ],
       "properties": {
-        "min": {"type": ["number", "null"]},
-        "max": {"type": ["number", "null"]},
-        "currency": {"type": ["string", "null"]},
-        "period": {"type": ["string", "null"], "enum": ["hour", "month", "year", null]}
+        "min": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "max": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "currency": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "period": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "hour",
+            "month",
+            "year",
+            null
+          ]
+        }
       },
       "additionalProperties": false
+    },
+    "job_area": {
+      "type": "string",
+      "enum": [
+        "technology",
+        "administration",
+        "sales",
+        "industry",
+        "health",
+        "education",
+        "other",
+        "unknown"
+      ]
+    },
+    "languages_required": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "language",
+          "level",
+          "mandatory"
+        ],
+        "properties": {
+          "language": {
+            "type": "string"
+          },
+          "level": {
+            "type": "string",
+            "enum": [
+              "basic",
+              "intermediate",
+              "advanced",
+              "native",
+              "unknown"
+            ]
+          },
+          "mandatory": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      }
     }
   },
   "additionalProperties": false

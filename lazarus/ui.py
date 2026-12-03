@@ -2,14 +2,14 @@
 from __future__ import annotations
 
 import os
-import threading
 import time
 from pathlib import Path
 
 import streamlit as st
 
-from . import config, usage
+from . import config, fx, lifecycle, usage
 from .claude_client import ClaudeAuthError, LoginProcess, auth_status, resolve_binary, test_call
+from .db import fmt_local
 from .services import Lazarus, run_id_of
 
 
@@ -21,9 +21,10 @@ SENIORITY = {"intern": "Practicante", "junior": "Junior", "mid": "Semi senior", 
 LEVEL_LABELS = {"intern": "Practicante · sin experiencia", "junior": "Junior · 0 a 2 años",
                 "mid": "Semi senior · 2 a 5 años", "senior": "Senior · 5 a 8 años",
                 "lead": "Líder · más de 8 años", "unknown": "Sin dato", None: "Sin dato"}
-TRACK_LABELS = {"favorito": "Favorita", "aplicado": "Me postulé", "no_me_gusta": "No me gusta", "no_mostrar": "Oculta"}
+TRACK_LABELS = {"favorito": "Favorita", "aplicado": "Me postulé", "no_me_gusta": "No me gusta", "no_mostrar": "Oculta",
+                "eliminada": "Eliminada"}
 TRACK_ICONS = {"favorito": ":material/star:", "aplicado": ":material/send:", "no_me_gusta": ":material/thumb_down:",
-               "no_mostrar": ":material/visibility_off:"}
+               "no_mostrar": ":material/visibility_off:", "eliminada": ":material/delete:"}
 
 # ------------------------------------------------------------- sistema de diseño
 # Una sola paleta, una escala tipográfica y los mismos componentes en todas las páginas.
@@ -219,12 +220,28 @@ def sidebar(app: Lazarus) -> None:
         if st.session_state.get("claude_login") or (auth and not auth["logged_in"]):
             st.divider()
             claude_panel(app, key="sidebar")
-        if os.getenv("LAZARUS_LAUNCHER") == "1":
-            st.divider()
-            if st.button("Cerrar Lazarus", use_container_width=True):
-                st.info("Lazarus se cerró. Ya puedes cerrar esta pestaña.")
-                threading.Timer(1.0, lambda: os._exit(0)).start()
-                st.stop()
+        st.divider()
+        if st.button("Cerrar Lazarus", icon=":material/power_settings_new:", use_container_width=True):
+            close_dialog(app)
+
+
+@st.dialog("Cerrar Lazarus")
+def close_dialog(app: Lazarus) -> None:
+    """Cierra el servidor y todos los procesos que abrió (Claude incluido): no quedan procesos huérfanos."""
+    worker = getattr(app, "worker", None)
+    running = worker.active() if worker else []
+    if running:
+        st.warning(f"Hay {len(running)} tareas en curso. Si cierras ahora se interrumpen; las vacantes sin revisar "
+                   "se retoman la próxima vez que abras Lazarus.", icon=":material/warning:")
+    else:
+        st.write("Se cierra Lazarus y todos los procesos que abrió.")
+    row = actions()
+    if row.button("Cerrar ahora", type="primary", icon=":material/power_settings_new:"):
+        lifecycle.shutdown("botón Cerrar Lazarus")
+        st.success("Lazarus se cerró. Ya puedes cerrar esta pestaña.", icon=":material/check_circle:")
+        st.stop()
+    if row.button("Cancelar"):
+        st.rerun()
 
 
 @st.fragment(run_every=3)
@@ -276,7 +293,7 @@ def watch_tasks(app: Lazarus, keys: list[str]) -> None:
 
 def render_research(r: dict) -> None:
     st.markdown(f"#### :material/apartment: Sobre la empresa")
-    st.caption(f"Investigado el {r.get('created_at', '')[:10]}")
+    st.caption(f"Investigado el {fmt_local(r.get('created_at'), '%Y-%m-%d')}")
     if r.get("ambiguity"):
         st.warning(r["ambiguity"])
     st.write(r.get("summary", ""))
@@ -291,6 +308,68 @@ def render_research(r: dict) -> None:
             st.markdown(f"**{label}**\n" + "\n".join(f"- {x}" for x in items))
     if r.get("sources"):
         st.caption("Fuentes: " + " · ".join(f"[{s['title'] or s['url']}]({s['url']})" for s in r["sources"][:8]))
+
+
+PERIOD_LABELS = {"month": "mensual", "year": "anual"}
+CONFIDENCE = {"high": ("Confianza alta", "green"), "medium": ("Confianza media", "orange"),
+              "low": ("Confianza baja", "red")}
+
+
+def render_salary(app: Lazarus, r: dict, key) -> None:
+    """Remuneración bruta sugerida, con selector de moneda y conversión."""
+    src = (r.get("currency") or "USD").upper()
+    period = PERIOD_LABELS.get(r.get("period"), "mensual")
+    label, color = CONFIDENCE.get(r.get("confidence"), CONFIDENCE["low"])
+    st.caption(f"Investigado el {fmt_local(r.get('created_at'), '%Y-%m-%d')} · :{color}[{label}]")
+    options = list(dict.fromkeys([src, "USD", *fx.CURRENCIES]))
+    a, b = st.columns([1, 2], vertical_alignment="bottom")
+    dst = a.selectbox("Ver en moneda", options, key=f"salary_ccy_{key}",
+                      format_func=lambda c: f"{c} · {fx.CURRENCIES.get(c, c)}")
+    table = None
+    if dst != src:
+        try:
+            table = fx.rates(app.db)
+        except fx.FxError as exc:
+            b.warning(f"{exc}. Se muestran los montos en {src}.")
+            dst = src
+    conv = (lambda v: fx.convert(v, src, dst, table)) if table else (lambda v: v)
+    if table and conv(1) is None:
+        b.warning(f"No hay cotización para {dst}. Se muestran los montos en {src}.")
+        dst, conv = src, (lambda v: v)
+    stats([("Sugerido para pedir", fx.fmt_money(conv(r.get("ask")), dst)),
+           ("Rango bajo", fx.fmt_money(conv(r.get("range_low")), dst)),
+           ("Mediana", fx.fmt_money(conv(r.get("range_mid")), dst)),
+           ("Rango alto", fx.fmt_money(conv(r.get("range_high")), dst))])
+    note = f"Montos **brutos** en período {period}"
+    if dst != src:
+        note += (f", convertidos desde {src} con la cotización oficial de referencia "
+                 f"({(table or {}).get('updated') or 'sin fecha'}). Original: {fx.fmt_money(r.get('ask'), src)} sugerido")
+        if "ARS" in (src, dst):
+            note += ". En Argentina el tipo de cambio del mercado (MEP, blue) puede ser bastante distinto al oficial"
+    st.caption(note + ".")
+    if r.get("summary"):
+        st.write(r["summary"])
+    if r.get("ask_reasoning"):
+        st.markdown(f"**Por qué ese monto:** {r['ask_reasoning']}")
+    if r.get("negotiation_tips"):
+        st.markdown("**Cómo plantearlo en la entrevista**\n" + "\n".join(f"- {t}" for t in r["negotiation_tips"]))
+    if r.get("caveats"):
+        st.markdown("**A tener en cuenta**\n" + "\n".join(f"- {t}" for t in r["caveats"]))
+    points = r.get("data_points") or []
+    if points:
+        titles = {s["url"]: s["title"] for s in r.get("sources", [])}
+        rows = [{"Fuente": "Vacantes que encontraste" if p["source_url"] == "vacantes" else (titles.get(p["source_url"]) or p["source_url"]),
+                 "Enlace": None if p["source_url"] == "vacantes" else p["source_url"],
+                 "Fecha": p.get("date") or "Sin fecha",
+                 "Monto": " a ".join(fx.fmt_money(v, p.get("currency") or "") for v in (p.get("amount_low"), p.get("amount_high"))
+                                     if v is not None) or "—",
+                 "Período": PERIOD_LABELS.get(p.get("period"), p.get("period") or "—"),
+                 "Últimos 6 meses": "Sí" if p.get("recent") else "No",
+                 "Nota": p.get("note") or ""} for p in points]
+        st.markdown("**Datos usados**")
+        st.dataframe(rows, hide_index=True, use_container_width=True,
+                     column_config={"Enlace": st.column_config.LinkColumn("Enlace", display_text="Abrir")})
+    st.caption("Es una referencia para negociar, no una oferta. Verifica las cifras en las fuentes.")
 
 
 def claude_panel(app: Lazarus, key: str = "main") -> bool:

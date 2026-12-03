@@ -11,6 +11,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 
+from . import lifecycle
 from .claude_client import ClaudeAuthError
 from .services import Lazarus, run_id_of
 
@@ -49,6 +50,7 @@ class Worker:
         self._lock = threading.Lock()
         self.thread = threading.Thread(target=self._loop, name="lazarus-worker", daemon=True)
         self.thread.start()
+        lifecycle.register_busy(lambda: bool(self.active()))  # no cerrarse solo con tareas en curso
 
     # ------------------------------------------------------------- encolar
     def submit_search(self, **params) -> str:

@@ -3,6 +3,7 @@ from datetime import date
 
 import streamlit as st
 
+from lazarus.db import fmt_local
 from lazarus.ui import ICON, chips, page, section, stats, task_box, watch_tasks
 
 app = page("Tutor Lazarus", "Lazarus arma un plan para aprender lo que piden las empresas y tu CV todavía no muestra. "
@@ -20,7 +21,7 @@ if state == "done" and (t := app.worker.latest_for_key("tutor:new")) and not st.
     st.session_state[f"seen_{t.id}"] = True
     st.session_state["tutor_plan"] = t.result
 
-labels = {p["id"]: f"{', '.join(s['skill'] for s in p['inputs']['skills'])[:70]} · {p['created_at'][:10]}" for p in plans}
+labels = {p["id"]: f"{', '.join(s['skill'] for s in p['inputs']['skills'])[:70]} · {fmt_local(p['created_at'], '%Y-%m-%d')}" for p in plans}
 c1, c2 = st.columns([3, 1], vertical_alignment="bottom")
 choice = c1.selectbox("Tus planes", [None, *labels], format_func=lambda i: labels.get(i, "Nuevo plan"),
                       index=([None, *labels].index(st.session_state["tutor_plan"])

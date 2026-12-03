@@ -8,7 +8,7 @@ import unicodedata
 from datetime import date, datetime, timedelta
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from .db import DB, now
+from .db import DB, now, to_local
 from .models import RawJob
 
 TRACKING_PARAMS = {"trk", "trackingid", "refid", "ref", "position", "pagenum", "src", "source",
@@ -147,15 +147,36 @@ def insert_job(db: DB, rj: RawJob) -> tuple[int, bool]:
     return job_id, True
 
 
+def discard_keys(url: str | None, title: str | None, company: str | None, country: str | None) -> list[str]:
+    """Claves con las que se recuerda una vacante eliminada: su URL y, si se conoce, puesto + empresa + país
+    (así no vuelve aunque la publiquen de nuevo o aparezca en otro portal)."""
+    keys = [f"url:{canonical_url(url)}"] if url else []
+    fp = dedup_key(title, company, country)
+    if fp:
+        keys.append(f"fp:{fp}")
+    return keys
+
+
+def is_discarded(db: DB, rj: RawJob) -> bool:
+    keys = discard_keys(rj.url, rj.title, rj.company, rj.country)
+    if not keys:
+        return False
+    return db.one(f"SELECT 1 AS x FROM discarded_job WHERE key IN ({','.join('?' * len(keys))})", keys) is not None
+
+
 def insert_raw_jobs(db: DB, raw_jobs: list[RawJob], search_id: int) -> dict:
-    """Guarda las vacantes de una búsqueda. Devuelve conteos. Dedup por URL al ingresar."""
-    new, existing = 0, 0
+    """Guarda las vacantes de una búsqueda. Devuelve conteos. Dedup por URL al ingresar.
+    Las vacantes que el usuario eliminó no se vuelven a guardar ni a revisar."""
+    new, existing, discarded = 0, 0, 0
     for rj in raw_jobs:
+        if is_discarded(db, rj):
+            discarded += 1
+            continue
         job_id, is_new = insert_job(db, rj)
         new += is_new
         existing += not is_new
         db.execute("INSERT OR IGNORE INTO search_result (search_id, job_id) VALUES (?,?)", (search_id, job_id))
-    return {"new": new, "existing": existing}
+    return {"new": new, "existing": existing, "discarded": discarded}
 
 
 def assign_dedup(db: DB, job_id: int, title, company, country) -> int | None:
@@ -214,8 +235,8 @@ def parse_posted(text: str | None, ref: date) -> str | None:
 def posted_on(job: dict, analysis: dict) -> str | None:
     """Fecha de publicación de una vacante: dato de la fuente o, si no, lo que leyó Claude."""
     try:
-        ref = datetime.fromisoformat(job["fetched_at"]).date()
-    except (KeyError, TypeError, ValueError):
+        ref = to_local(job["fetched_at"]).date()
+    except (KeyError, TypeError, ValueError, AttributeError):
         ref = date.today()
     found = parse_posted(job.get("posted_at"), ref)
     if found:

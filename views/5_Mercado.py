@@ -4,6 +4,7 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
+from lazarus.db import fmt_local
 from lazarus import metrics
 from lazarus.ui import BRAND, MODALITY, SENIORITY, brand_chart, page, section, stats
 
@@ -13,7 +14,7 @@ searches = app.searches()
 c1, c2, c3 = st.columns(3)
 countries = sorted({r["country"] for r in app.db.query("SELECT DISTINCT country FROM job_analysis WHERE country IS NOT NULL")})
 country = c1.selectbox("País", [None, *countries], format_func=lambda c: c or "Todos")
-slabels = {None: "Todas", **{s["id"]: f"{s['keyword']} · {s['created_at'][:10]}" for s in searches}}
+slabels = {None: "Todas", **{s["id"]: f"{s['keyword']} · {fmt_local(s['created_at'], '%Y-%m-%d')}" for s in searches}}
 sid = c2.selectbox("Búsqueda", list(slabels), format_func=slabels.get)
 days = c3.selectbox("Periodo", [None, 7, 30, 90], format_func=lambda d: f"Últimos {d} días" if d else "Todo")
 since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds") if days else None

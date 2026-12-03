@@ -49,10 +49,19 @@ VIAddVersionKey "LegalCopyright" "Proyecto AWS re/Start"
 !insertmacro MUI_LANGUAGE "Spanish"
 
 !macro STOP_LAZARUS
-  DetailPrint "Cerrando Lazarus si está abierto..."
-  nsExec::Exec `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Get-Process python,pythonw -ErrorAction SilentlyContinue | Where-Object { $$_.Path -like '$INSTDIR\python\*' } | Stop-Process -Force"`
+  ; Cierra el servidor de Lazarus, los Python que lo ejecutan y los Claude Code que lanzó,
+  ; incluso los que quedaron huérfanos. Sin esto, los archivos quedan en uso y la instalación falla.
+  DetailPrint "Buscando procesos de Lazarus abiertos (Python, Streamlit, Claude Code)..."
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\stop_lazarus.ps1" "stop_lazarus.ps1"
+  stop_lazarus_retry:
+  nsExec::ExecToLog `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\stop_lazarus.ps1" -InstallDir "$INSTDIR"`
   Pop $1
-  Sleep 1500
+  ${If} $1 != 0
+  ${AndIf} $1 != "error"
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Quedan $1 procesos de Lazarus que no se pudieron cerrar (el detalle está en la lista de la instalación).$\r$\n$\r$\nCierre Lazarus y las ventanas de Python o Claude, o reinicie el equipo, y elija Reintentar." /SD IDCANCEL IDRETRY stop_lazarus_retry
+    Abort
+  ${EndIf}
 !macroend
 
 ;-------------------------------------------------------------- verificación de Claude Code
@@ -100,6 +109,11 @@ Section "Lazarus" SecMain
   ; Una actualización reemplaza el programa. Los datos del usuario (~/.lazarus) no se tocan.
   RMDir /r "$INSTDIR\app"
   RMDir /r "$INSTDIR\python"
+  ${If} ${FileExists} "$INSTDIR\python\python.exe"
+  ${OrIf} ${FileExists} "$INSTDIR\app\launcher.py"
+    MessageBox MB_ICONSTOP "Algunos archivos de la versión anterior siguen en uso y no se pudieron reemplazar.$\r$\n$\r$\nReinicie el equipo y ejecute el instalador otra vez."
+    Abort
+  ${EndIf}
   SetOutPath "$INSTDIR"
   File "lazarus.ico"
   InitPluginsDir

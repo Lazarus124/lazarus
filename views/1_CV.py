@@ -1,5 +1,6 @@
 import streamlit as st
 
+from lazarus.db import fmt_local
 from lazarus.ui import LEVEL_LABELS, SENIORITY, actions, chips, page, run_note, section, show_error, stats
 
 app = page("Mi CV", "Lazarus lee tu CV para encontrar posiciones a tu medida. Tu CV solo se comparte con el asistente de IA.")
@@ -36,7 +37,7 @@ p = cv["profile"] or {}
 with st.container(border=True):
     c1, c2 = st.columns([3, 2], vertical_alignment="center")
     c1.markdown(f"#### :material/description: {cv['filename']}")
-    c1.caption(f"En uso desde el {cv['created_at'][:10]}" + (f" · {len(cvs)} versiones guardadas" if len(cvs) > 1 else ""))
+    c1.caption(f"En uso desde el {fmt_local(cv['created_at'], '%Y-%m-%d')}" + (f" · {len(cvs)} versiones guardadas" if len(cvs) > 1 else ""))
     with c2, actions("right"):
         with st.popover("Subir otra versión", icon=":material/upload:"):
             uploader("new")
@@ -114,7 +115,7 @@ if len(cvs) > 1:
     for c in cvs:
         with st.container(border=True):
             a, b = st.columns([4, 1], vertical_alignment="center")
-            a.markdown(f"**{c['filename']}**  \n:gray[Subido el {c['created_at'][:10]} a las {c['created_at'][11:16]}]")
+            a.markdown(f"**{c['filename']}**  \n:gray[Subido el {fmt_local(c['created_at'], '%Y-%m-%d a las %H:%M')}]")
             if c["active"]:
                 b.markdown(":orange-badge[:material/check: En uso]")
             elif b.button("Usar esta", key=f"use_{c['id']}", use_container_width=True):

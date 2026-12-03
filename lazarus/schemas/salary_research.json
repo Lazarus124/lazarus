@@ -1,0 +1,27 @@
+{
+  "type": "object",
+  "required": ["currency", "period", "range_low", "range_mid", "range_high", "ask", "ask_reasoning",
+               "confidence", "summary", "data_points", "negotiation_tips", "caveats"],
+  "properties": {
+    "currency": {"type": "string"},
+    "period": {"type": "string", "enum": ["month", "year"]},
+    "range_low": {"type": ["number", "null"]},
+    "range_mid": {"type": ["number", "null"]},
+    "range_high": {"type": ["number", "null"]},
+    "ask": {"type": ["number", "null"]},
+    "ask_reasoning": {"type": "string"},
+    "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
+    "summary": {"type": "string"},
+    "data_points": {"type": "array", "items": {"type": "object",
+      "required": ["source_url", "date", "amount_low", "amount_high", "currency", "period", "recent", "note"],
+      "properties": {
+        "source_url": {"type": "string"}, "date": {"type": ["string", "null"]},
+        "amount_low": {"type": ["number", "null"]}, "amount_high": {"type": ["number", "null"]},
+        "currency": {"type": "string"}, "period": {"type": ["string", "null"]},
+        "recent": {"type": "boolean"}, "note": {"type": "string"}},
+      "additionalProperties": false}},
+    "negotiation_tips": {"type": "array", "items": {"type": "string"}},
+    "caveats": {"type": "array", "items": {"type": "string"}}
+  },
+  "additionalProperties": false
+}

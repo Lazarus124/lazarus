@@ -105,16 +105,57 @@ with st.expander("Filtros", icon=":material/tune:"):
     c1, c2 = st.columns(2)
     show_closed = c1.toggle("Incluir posiciones cerradas", value=False,
                             help="Las que ya no reciben postulaciones (según la página o una verificación).")
-    show_hidden = c2.toggle("Mostrar las que marqué como «No me gusta» u ocultas", value=False)
+    show_hidden = c2.toggle("Mostrar las que marqué como «No me gusta», ocultas o eliminadas", value=False,
+                            help="Para recuperar una vacante eliminada, selecciónala en la tabla y usa «Restaurar».")
 rows = app.ranking(sid, other_countries=others, my_level_only=my_level,
                    max_age_days=FRESHNESS_DAYS.get(fresh), include_undated=undated,
                    include_closed=show_closed, include_hidden=show_hidden,
                    modalities=mods or [], part_time_only=pt, include_unknown_modality=unknown_mod)
-if not rows:
-    st.info("Esta búsqueda todavía no tiene posiciones revisadas con estos filtros.", icon=":material/filter_alt_off:")
-    st.stop()
-
 rows = [r for r in rows if r["score"] >= min_score]
+
+# ---------------------------------------------------------------- resumen
+ov = app.search_overview(sid, rows)
+with st.container(border=True):
+    scope = "en esta búsqueda" if sid else "en todas tus búsquedas"
+    if ov["found"]:
+        st.markdown(f"#### Sobre un total de **{ov['found']} vacantes encontradas** {scope}, tu perfil tiene "
+                    f"afinidad con **{ov['affinity']}**")
+    stats([("Encontradas", ov["found"]), ("Revisadas", ov["reviewed"]), ("Se muestran", ov["shown"]),
+           (f"Con afinidad (≥ {ov['threshold']})", ov["affinity"])])
+    detail = [f"{ov['not_job']} no eran ofertas" if ov["not_job"] else "",
+              f"{ov['duplicates']} repetidas en varios portales" if ov["duplicates"] else "",
+              f"{ov['pending'] + ov['failed']} sin revisar todavía" if ov["pending"] + ov["failed"] else "",
+              f"{ov['reviewed'] - ov['shown']} ocultas por tus filtros o marcas" if ov["reviewed"] > ov["shown"] else "",
+              f"{ov['discarded']} eliminadas por ti" if ov["discarded"] else ""]
+    detail = [d for d in detail if d]
+    if detail:
+        st.caption("Del total: " + " · ".join(detail) + ". «Afinidad» = qué tanto encaja la vacante con tu CV, de 0 a 100.")
+
+if ov["reviewed"] and not ov["affinity"]:
+    with st.container(border=True):
+        st.markdown("#### :material/lightbulb: Tu perfil todavía no tiene afinidad con estas vacantes")
+        best = f" La mejor coincidencia llega a {ov['best']} puntos." if ov["best"] is not None else ""
+        st.write("Ninguna vacante revisada alcanza el puntaje de afinidad." + best + " Trabajar sobre tu CV y tu "
+                 "perfil suele mejorar mucho las coincidencias:")
+        tips = ["Agrega a **Mi CV** las herramientas y tecnologías que ya usaste, con el mismo nombre que usan las "
+                "vacantes (por ejemplo, «SIEM», «AWS», «Active Directory»).",
+                "Revisa el **nivel de experiencia** del perfil: si es más alto o más bajo que el real, baja la afinidad.",
+                "Si buscas un puesto nuevo para ti, arma un plan de estudio con el **Tutor Lazarus**."]
+        if ov["top_missing"]:
+            tips.insert(0, "Estas vacantes piden a menudo: " + chips(ov["top_missing"], "red") +
+                        ". Si alguna la manejas, súmala a tu CV; si no, es lo primero para estudiar.")
+        st.markdown("\n".join(f"- {t}" for t in tips))
+        row = actions()
+        if row.button("Mejorar mi CV", type="primary", icon=":material/description:"):
+            st.switch_page("views/1_CV.py")
+        if row.button("Ver qué pide el mercado", icon=":material/insights:"):
+            st.switch_page("views/5_Mercado.py")
+        if row.button("Plan de estudio con el Tutor", icon=":material/school:"):
+            st.switch_page("views/10_Tutor.py")
+
+if not rows:
+    st.info("No hay posiciones para mostrar con estos filtros.", icon=":material/filter_alt_off:")
+    st.stop()
 
 table = pd.DataFrame([{
     "Afinidad": r["score"], "Puesto": r["title"], "Empresa": r["company"], "Ubicación": r["location"] or r["country"],
@@ -125,11 +166,41 @@ table = pd.DataFrame([{
     "Enlace": r["url"],
     "Portal": where(r["source"]),
 } for r in rows])
-st.caption(f"{len(rows)} posiciones")
-st.dataframe(table, hide_index=True, use_container_width=True,
-             column_config={"Afinidad": st.column_config.ProgressColumn("Afinidad", min_value=0, max_value=100, format="%d", width="small"),
-                            "Puesto": st.column_config.TextColumn(width="medium"),
-                            "Enlace": st.column_config.LinkColumn("Posición", display_text="Abrir", width="small")})
+st.caption(f"{len(rows)} posiciones · marca la casilla de la izquierda para elegir vacantes y eliminarlas de tus búsquedas")
+picked = st.dataframe(table, hide_index=True, use_container_width=True, on_select="rerun",
+                      selection_mode="multi-row", key=f"table_{sid}",
+                      column_config={"Afinidad": st.column_config.ProgressColumn("Afinidad", min_value=0, max_value=100, format="%d", width="small"),
+                                     "Puesto": st.column_config.TextColumn(width="medium"),
+                                     "Enlace": st.column_config.LinkColumn("Posición", display_text="Abrir", width="small")})
+selected = [rows[i] for i in (picked.selection.rows if picked else []) if i < len(rows)]
+
+
+@st.dialog("Eliminar vacantes")
+def confirm_discard(items: list[dict]) -> None:
+    st.write(f"Se eliminan **{len(items)} vacantes** de tus búsquedas. No se vuelven a mostrar ni a revisar con "
+             "Claude, aunque una búsqueda nueva las encuentre otra vez (en el mismo portal o en otro).")
+    st.caption("Puedes recuperarlas con el filtro «Mostrar las que marqué como No me gusta u ocultas».")
+    st.markdown("\n".join(f"- {r['title']} · {r['company'] or '—'}" for r in items[:10]) +
+                (f"\n- y {len(items) - 10} más" if len(items) > 10 else ""))
+    row = actions()
+    if row.button("Eliminar", type="primary", icon=":material/delete:"):
+        app.discard_jobs([r["job_id"] for r in items])
+        st.session_state.pop(f"table_{sid}", None)
+        st.rerun()
+    if row.button("Cancelar"):
+        st.rerun()
+
+
+if selected:
+    to_delete = [r for r in selected if r.get("tracking") != "eliminada"]
+    to_restore = [r for r in selected if r.get("tracking") == "eliminada"]
+    row = actions()
+    if to_delete and row.button(f"Eliminar {len(to_delete)} seleccionadas", type="primary", icon=":material/delete:"):
+        confirm_discard(to_delete)
+    if to_restore and row.button(f"Restaurar {len(to_restore)} eliminadas", icon=":material/restore_from_trash:"):
+        app.restore_jobs([r["job_id"] for r in to_restore])
+        st.session_state.pop(f"table_{sid}", None)
+        st.rerun()
 
 section("Por qué te recomendamos cada posición", "lightbulb")
 watch_tasks(app, [k for r in rows[:30] for k in (f"company:{r['job_id']}", f"cv:{r['job_id']}", f"verify:{r['job_id']}")])

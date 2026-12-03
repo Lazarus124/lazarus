@@ -1,5 +1,6 @@
 import streamlit as st
 
+from lazarus.db import fmt_local
 from lazarus.letters import to_docx_bytes
 from lazarus.ui import actions, page, run_note, section, show_error
 
@@ -46,5 +47,5 @@ if letters:
     if len(letters) > 1:
         with st.expander(f"Versiones anteriores ({len(letters) - 1})", icon=":material/history:"):
             for x in letters[1:]:
-                st.markdown(f"**{x['created_at'][:16]} · {x['language']}**")
+                st.markdown(f"**{fmt_local(x['created_at'])} · {x['language']}**")
                 st.text(x["body_md"])

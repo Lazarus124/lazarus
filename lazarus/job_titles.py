@@ -69,6 +69,22 @@ EQUIVALENT = {
 }
 MAX_RELATED = 8
 
+# Siglas que significan cosas distintas según el área. Con el área «Tecnología», la sigla sola no se
+# usa en la consulta: se buscan los puestos que la contienen («SOC Analyst», «Analista SOC»).
+AMBIGUOUS = {"soc", "qa", "bi", "pm", "noc", "sre", "erp", "crm", "ux", "ui", "it", "ti", "hr"}
+# Palabras de títulos que, sin ninguna palabra técnica, indican un puesto de otra área.
+NON_TECH = {"contable", "contador", "contadora", "contabilidad", "accounting", "accountant", "payroll", "nomina",
+            "nominas", "administrativo", "administrativa", "recepcionista", "receptionist", "vendedor", "vendedora",
+            "ventas", "sales", "cajero", "cajera", "cashier", "bookkeeper", "impuestos", "tax", "tesoreria",
+            "treasury", "cobranzas", "facturacion", "billing", "compras", "purchasing", "auditor", "auditoria",
+            "audit", "compliance", "legal", "abogado", "lawyer", "enfermero", "enfermera", "nurse", "docente",
+            "teacher", "chofer", "driver", "operario", "almacen", "warehouse", "cocinero", "mozo"}
+TECH = {"it", "ti", "sistemas", "systems", "software", "security", "cybersecurity", "cyber", "cloud", "devops",
+        "network", "data", "developer", "programador", "support", "helpdesk", "help", "desk", "sre", "infrastructure",
+        "technical", "informatica", "soc", "noc", "siem", "aws", "azure", "linux", "windows", "sysadmin",
+        "administrator", "engineer", "qa", "tester", "web", "frontend", "backend", "fullstack", "platform",
+        "digital", "erp", "sap", "bi", "analytics", "pentester", "telecomunicaciones"}
+
 
 def tokens(text: str | None) -> list[str]:
     value = (text or "").lower()
@@ -137,6 +153,30 @@ def relevant(title: str | None, description: str | None, keyword: str, phrases: 
     need = tokens(keyword)
     body = set(tokens((description or "")[:3000]))
     return bool(need) and all(t in body for t in need)
+
+
+def is_ambiguous(keyword: str) -> bool:
+    return " ".join(tokens(keyword)) in AMBIGUOUS
+
+
+def query_phrases(keyword: str, related: list[str], sector: str) -> list[str]:
+    """Términos para la consulta. En Tecnología, una sigla ambigua sola («SOC») trae vacantes de otras
+    áreas (en EE. UU., SOC 2 es auditoría): se reemplaza por los puestos que la contienen."""
+    phrases = [keyword] + list(related)
+    if sector == "technology" and is_ambiguous(keyword):
+        key = " ".join(tokens(keyword))
+        with_key = [r for r in related if key in tokens(r)]
+        if with_key:
+            return with_key + [r for r in related if r not in with_key]
+    return phrases
+
+
+def other_area(title: str | None, sector: str) -> bool:
+    """True si el título es claramente de otra área (solo se evalúa para Tecnología)."""
+    if sector != "technology" or not title:
+        return False
+    words = set(tokens(title))
+    return bool(words & NON_TECH) and not (words & TECH)
 
 
 def or_query(phrases: list[str], max_terms: int = 4) -> str:

@@ -15,10 +15,14 @@ def record(db: DB, service: str, operation: str, units: int, run_id: str | None 
 
 
 def month_total(db: DB, service: str) -> int:
-    month = datetime.now(timezone.utc).strftime("%Y-%m")
+    # Mes calendario según la hora local del equipo (las fechas se guardan en UTC).
+    local = datetime.now().astimezone()
+    start = local.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    end = (start.replace(year=start.year + 1, month=1) if start.month == 12 else start.replace(month=start.month + 1))
     row = db.one(
-        "SELECT COALESCE(SUM(units), 0) AS n FROM usage_log WHERE service = ? AND substr(created_at, 1, 7) = ?",
-        (service, month),
+        "SELECT COALESCE(SUM(units), 0) AS n FROM usage_log WHERE service = ? AND created_at >= ? AND created_at < ?",
+        (service, start.astimezone(timezone.utc).isoformat(timespec="seconds"),
+         end.astimezone(timezone.utc).isoformat(timespec="seconds")),
     )
     return int(row["n"])
 

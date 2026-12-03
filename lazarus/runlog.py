@@ -23,7 +23,8 @@ STDERR_TAIL = 2000
 
 
 def _ts() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    """Hora local del equipo con su diferencia horaria (ej.: 2026-12-03T00:28:00.123-03:00)."""
+    return datetime.now().astimezone().isoformat(timespec="milliseconds")
 
 
 def _short_error(exc: BaseException) -> str:
@@ -97,7 +98,7 @@ class RunLogger:
         self._lock = threading.Lock()
 
     def log_file(self, day: str | None = None) -> Path:
-        day = day or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        day = day or datetime.now().astimezone().strftime("%Y-%m-%d")  # un archivo por día local
         return self.log_dir / f"lazarus-{day}.jsonl"
 
     def emit(self, event: dict) -> None:

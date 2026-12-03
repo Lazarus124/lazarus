@@ -12,6 +12,9 @@ retries = 1
 concurrency = 3
 explain_top_n = 10
 
+[app]
+auto_close_minutes = 3   # instalado: se cierra solo si no hay pestañas abiertas ni tareas (0 = nunca)
+
 [brightdata]
 limit_per_source = 25
 poll_interval_s = 10
@@ -51,6 +54,7 @@ max_scrapes = 15
 cache_days = 7
 
 [search]
+affinity_min = 50          # desde qué puntaje se considera que tu perfil tiene afinidad con una vacante
 reuse_hours = 24
 
 [usage]

@@ -50,15 +50,25 @@ def running_port() -> int | None:
         return port
     # Quedó abierta una versión anterior (por ejemplo, después de actualizar): se cierra.
     if pid:
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except OSError:
-            pass
+        stop_tree(pid)
         for _ in range(20):
             if not healthy(port):
                 break
             time.sleep(0.5)
     return None
+
+
+def stop_tree(pid: int) -> None:
+    """Termina un proceso y todos los que lanzó (en Windows, os.kill no cierra los hijos)."""
+    try:
+        if os.name == "nt":
+            import subprocess
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, timeout=15,
+                           creationflags=0x08000000)
+        else:
+            os.kill(pid, signal.SIGTERM)
+    except OSError:
+        pass
 
 
 def free_port() -> int:
@@ -100,6 +110,9 @@ def main() -> None:
 
     from streamlit.web import cli as stcli
 
+    from lazarus import lifecycle
+    lifecycle.install_signal_handlers()
+
     sys.argv = [
         "streamlit", "run", str(APP_DIR / "app.py"),
         "--server.headless=true",
@@ -112,6 +125,7 @@ def main() -> None:
     try:
         stcli.main()
     finally:
+        lifecycle.kill_children()
         try:
             PORT_FILE.unlink()
         except OSError:

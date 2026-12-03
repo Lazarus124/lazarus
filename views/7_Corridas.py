@@ -2,6 +2,7 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
+from lazarus.db import fmt_local
 from lazarus.ui import BAD, BRAND, RUN_KINDS, RUN_STATUS, page, section, stats
 
 app = page("Actividad y diagnóstico", "Registro de todo lo que hizo Lazarus. Sirve para entender un error o pedir ayuda.")
@@ -16,7 +17,7 @@ with tab_hist:
     if runs:
         df = pd.DataFrame(runs)
         view = pd.DataFrame({
-            "Fecha (UTC)": df["started_at"].str[:19].str.replace("T", " "),
+            "Fecha": df["started_at"].map(lambda t: fmt_local(t, "%Y-%m-%d %H:%M:%S")),
             "Acción": df["kind"].map(lambda k: RUN_KINDS.get(k, k)),
             "Resultado": df["status"].map(lambda s: RUN_STATUS.get(s, s)),
             "Duración (s)": (df["duration_ms"].fillna(0) / 1000).round(1),
@@ -37,7 +38,7 @@ with tab_det:
         if not matches:
             st.warning("No encuentro ese código.")
             st.stop()
-        labels = {r["run_id"]: f"{r['run_id'][:8]} · {RUN_KINDS.get(r['kind'], r['kind'])} · {RUN_STATUS.get(r['status'], r['status'])} · {r['started_at'][:19]}" for r in matches}
+        labels = {r["run_id"]: f"{r['run_id'][:8]} · {RUN_KINDS.get(r['kind'], r['kind'])} · {RUN_STATUS.get(r['status'], r['status'])} · {fmt_local(r['started_at'], '%Y-%m-%d %H:%M:%S')}" for r in matches}
         rid = st.selectbox("Acción", list(labels), format_func=labels.get)
         run = next(r for r in matches if r["run_id"] == rid)
         stats([("Resultado", RUN_STATUS.get(run["status"], run["status"])),

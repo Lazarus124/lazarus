@@ -25,13 +25,18 @@ def fake_outputs(stdin: str) -> dict:
         if "No es vacante" in vac:
             return {"is_job_posting": False, "title": None, "company": None, "country": None, "city": None,
                     "modality": "unknown", "seniority": "unknown", "skills_required": [], "skills_nice": [],
-                    "years_min": None, "language": None, "salary": None, "posted_days_ago": None, "is_closed": False, "employment_type": "unknown"}
+                    "years_min": None, "language": None, "salary": None, "posted_days_ago": None, "is_closed": False, "employment_type": "unknown",
+                    "job_area": "unknown", "languages_required": []}
         return {"is_job_posting": True, "title": None, "company": None, "country": "MX", "city": "Guadalajara",
                 "modality": "remote" if "Remoto" in vac else "hybrid" if "Híbrido" in vac else "onsite", "seniority": "junior",
                 "skills_required": ["aws", "linux", "terraform"], "skills_nice": ["python"], "years_min": 1,
                 "language": "es", "salary": {"min": 20000, "max": 30000, "currency": "MXN", "period": "month"},
                 "posted_days_ago": 40 if "vieja" in vac else 2, "is_closed": "CERRADA_MARCA" in vac,
-                "employment_type": "part_time" if "medio tiempo" in vac else "full_time"}
+                "employment_type": "part_time" if "medio tiempo" in vac else "full_time",
+                "job_area": "administration" if "AUDITORIA_MARCA" in vac else "technology",
+                "languages_required": ([{"language": "fr", "level": "advanced", "mandatory": True}]
+                                       if "FRANCES_MARCA" in vac else
+                                       [{"language": "en", "level": "intermediate", "mandatory": False}])}
     if stdin.startswith("Eres un orientador"):
         return {"reasons": ["Domina AWS y Linux."], "risks": ["No muestra Terraform."]}
     if stdin.startswith("Eres un redactor"):
@@ -88,6 +93,18 @@ def fake_outputs(stdin: str) -> dict:
                           {"id": "otra", "picks": [{"n": 1, "why": "Tarea que no existe"}]}]}
     if stdin.startswith("Eres Lazarus, un zorro tutor") and "Acompañas" in stdin:
         return {"reply": "¡Bien! Sigue con la semana 2.", "search_queries": ["terraform vpc"]}
+    if stdin.startswith("Eres un analista de compensaciones"):
+        return {"currency": "MXN", "period": "month", "range_low": 20000, "range_mid": 28000, "range_high": 35000,
+                "ask": 32000, "ask_reasoning": "Cumple los requisitos principales.", "confidence": "medium",
+                "summary": "Rango de mercado para DevOps junior en México.",
+                "data_points": [
+                    {"source_url": "https://sueldos.example.com/devops", "date": "2026-10", "amount_low": 22000,
+                     "amount_high": 34000, "currency": "MXN", "period": "month", "recent": True, "note": "bruto"},
+                    {"source_url": "https://inventada.example.com/x", "date": None, "amount_low": 1,
+                     "amount_high": 2, "currency": "MXN", "period": "month", "recent": False, "note": ""},
+                    {"source_url": "vacantes", "date": "2026-11", "amount_low": 20000, "amount_high": 30000,
+                     "currency": "MXN", "period": "month", "recent": True, "note": "vacantes de Lazarus"}],
+                "negotiation_tips": ["Pregunta por bonos."], "caveats": ["Pocos datos."]}
     if stdin.startswith("Eres un reclutador técnico"):
         return {"meaning": "Centro de operaciones de seguridad.",
                 "titles": ["SOC Analyst", "Security Analyst", "Analista SOC", "soc"]}

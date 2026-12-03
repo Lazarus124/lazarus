@@ -1,5 +1,13 @@
 """Lazarus: punto de entrada. Define el menú y los nombres de las páginas."""
+import os
+
 import streamlit as st
+
+from lazarus import config, lifecycle
+
+if os.getenv("LAZARUS_LAUNCHER") == "1" and not lifecycle.watchdog_running():
+    # Instalado: al cerrar todas las pestañas, Lazarus termina solo (con sus procesos hijos).
+    lifecycle.start_watchdog(float(config.load().get("app", {}).get("auto_close_minutes", 3)))
 
 pages = {
     "Tu búsqueda": [

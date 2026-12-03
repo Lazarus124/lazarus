@@ -2,7 +2,9 @@ import streamlit as st
 
 from lazarus.documents import prep_to_docx
 from lazarus.services import CATALOG_BY_NAME, DEFAULT_STAGES, STAGE_CATALOG
-from lazarus.ui import actions, chips, page, render_research, section, show_error, task_box, watch_tasks
+from lazarus.services import COUNTRY_NAMES
+from lazarus.ui import (actions, chips, page, render_research, render_salary, section, show_error, task_box,
+                        watch_tasks)
 
 app = page("Preparar entrevista", "Elige las etapas de tu proceso y prepara cada una cuando la necesites.")
 
@@ -65,6 +67,23 @@ with st.expander("Sobre la empresa", expanded=False, icon=":material/apartment:"
         st.caption("La preparación usa esta investigación si existe. Conviene hacerla primero.")
         if st.button("Actualizar investigación" if research else "Averiguar más sobre la empresa"):
             app.worker.submit_call(f"Investigando {job['company']}", f"company:{job_id}", app.research_company, job_id)
+            st.rerun()
+
+# --------------------------------------------------------------- remuneración
+watch_tasks(app, [f"salary:{job_id}"])
+with st.expander("Qué remuneración bruta pedir", expanded=False, icon=":material/payments:"):
+    salary = app.get_salary_research(job_id)
+    state = task_box(app, f"salary:{job_id}", "Buscando datos de sueldos del mercado")
+    if salary:
+        render_salary(app, salary, job_id)
+    if state != "busy":
+        st.caption("Busca encuestas y portales de sueldos de los últimos 6 meses para este puesto en "
+                   f"{COUNTRY_NAMES.get((job['a_country'] or job['country'] or '').upper(), 'LATAM')} y en LATAM, "
+                   "y los combina con los sueldos publicados en vacantes similares que encontraste. "
+                   "Usa el plan de portales (Firecrawl) y Claude.")
+        if st.button("Actualizar la investigación de sueldos" if salary else "Averiguar qué sueldo pedir",
+                     icon=":material/payments:", key="salary_btn"):
+            app.worker.submit_call("Buscando sueldos", f"salary:{job_id}", app.research_salary, job_id)
             st.rerun()
 
 # --------------------------------------------------------- proceso de entrevistas

@@ -14,8 +14,9 @@ if open_it:
     if not open_folder(folder):
         st.info("La carpeta solo se puede abrir desde Windows.")
 
-tabs = st.tabs([f"{TRACK_ICONS[s]} {TRACK_LABELS[s]} ({len(app.tracked([s]))})" for s in app.TRACK_STATUSES])
-for tab, status in zip(tabs, app.TRACK_STATUSES):
+STATUSES = [s for s in app.TRACK_STATUSES if s != "eliminada"]  # las eliminadas se gestionan en Vacantes
+tabs = st.tabs([f"{TRACK_ICONS[s]} {TRACK_LABELS[s]} ({len(app.tracked([s]))})" for s in STATUSES])
+for tab, status in zip(tabs, STATUSES):
     with tab:
         rows = app.tracked([status])
         if not rows:

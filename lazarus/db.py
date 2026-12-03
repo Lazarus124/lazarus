@@ -10,7 +10,41 @@ SCHEMA = Path(__file__).with_name("schema.sql")
 
 
 def now() -> str:
+    """Momento actual para guardar en la base: siempre en UTC, así las comparaciones de texto funcionan.
+    Para mostrar o registrar en logs se usa la hora local del equipo (local_now, fmt_local)."""
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def local_now() -> datetime:
+    """Hora actual en la zona horaria configurada en el equipo."""
+    return datetime.now().astimezone()
+
+
+def today_local() -> str:
+    return local_now().date().isoformat()
+
+
+def to_local(ts: str | None) -> datetime | None:
+    """Convierte una fecha guardada (UTC, con Z u offset) a la hora local del equipo."""
+    if not ts:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone()
+
+
+def fmt_local(ts: str | None, fmt: str = "%Y-%m-%d %H:%M") -> str:
+    """Fecha guardada → texto en hora local. Si no se puede leer, devuelve el texto tal cual."""
+    dt = to_local(ts)
+    return dt.strftime(fmt) if dt else (str(ts or "")[:len(fmt) + 2])
+
+
+def utc_from_local(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).isoformat(timespec="seconds")
 
 
 class DB:
@@ -49,6 +83,10 @@ class DB:
             self._con.execute("ALTER TABLE cv ADD COLUMN file_blob BLOB")
         if "posted_on" not in {r[1] for r in self._con.execute("PRAGMA table_info(job_analysis)")}:
             self._con.execute("ALTER TABLE job_analysis ADD COLUMN posted_on TEXT")
+        analysis_cols = {r[1] for r in self._con.execute("PRAGMA table_info(job_analysis)")}
+        if "job_area" not in analysis_cols:
+            self._con.execute("ALTER TABLE job_analysis ADD COLUMN job_area TEXT")
+            self._con.execute("ALTER TABLE job_analysis ADD COLUMN languages_json TEXT")
         if "options_json" not in cols:
             self._con.execute("ALTER TABLE search ADD COLUMN options_json TEXT NOT NULL DEFAULT '{}'")
         domain_cols = {r[1] for r in self._con.execute("PRAGMA table_info(domain)")}
