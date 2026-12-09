@@ -42,20 +42,25 @@ El resto de la app (búsqueda, score, cartas, entrevistas) no cambia según el p
 ```mermaid
 flowchart LR
   UI[Streamlit<br/>views/] --> SVC[lazarus/services.py]
-  SVC --> SRC[sources/<br/>Bright Data · Firecrawl]
-  SVC --> CC[claude_client]
+  SVC --> SRC[sources/<br/>Bright Data · Firecrawl · portales directos]
+  SVC --> LLM[lazarus/llm.py<br/>capa de proveedor]
   SVC --> DB[(SQLite<br/>~/.lazarus)]
   SVC --> LOG[runlog<br/>JSONL + tablas]
-  CC --> CLI[claude -p] --> AN[(Claude<br/>suscripción)]
+  SVC --> WK[worker<br/>hilo de tareas]
+  LLM --> CC[claude_client] --> CCLI[claude -p] --> CAN[(Claude<br/>suscripción Claude Code)]
+  LLM --> CX[codex_client] --> XCLI[codex exec] --> XAN[(ChatGPT<br/>suscripción Plus/Pro)]
+  LLM --> OL[ollama_client] --> OHTTP[HTTP localhost:11434] --> OAN[(Ollama<br/>modelos locales)]
   SRC --> BD[(Bright Data API)]
   SRC --> FC[(Firecrawl API)]
+  SRC --> PF[(Portales directos:<br/>Get on Board, Himalayas,<br/>Remote OK, Remotive…)]
 ```
 
 Decisiones principales:
 
-- **Score determinista en Python.** Rápido, repetible y fácil de probar. Claude solo escribe las razones.
-- **Claude sin herramientas** y en una carpeta temporal vacía. El texto de las vacantes es contenido externo.
-- **El CV solo sale hacia Claude.** Bright Data y Firecrawl solo reciben rol, ubicación y dominios.
+- **Capa de proveedor (`lazarus/llm.py`).** La UI no distingue el asistente: Claude (`claude -p`), ChatGPT/Codex (`codex exec`) y Ollama (HTTP local) exponen la misma interfaz (`make_client`, `health`, `auth_status`, `run`). Se elige en Configuración.
+- **Score determinista en Python.** Rápido, repetible y fácil de probar. El asistente de IA solo escribe las razones.
+- **Asistente sin herramientas** y en una carpeta temporal vacía; el texto de las vacantes es contenido externo (`claude -p` además se aísla con `--strict-mcp-config`; `codex exec` corre en sandbox de solo lectura).
+- **El CV solo sale hacia el asistente de IA elegido** (Claude, Codex u Ollama; con Ollama no sale del equipo). Bright Data, Firecrawl y los portales directos solo reciben rol, ubicación y dominios.
 - **Datos fuera del repositorio** (`~/.lazarus`): base SQLite, logs y claves cifradas.
 
 ### Cambios de la versión 0.14.0
