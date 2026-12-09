@@ -5,8 +5,19 @@ Aplicación local para buscar empleo con IA. Proyecto del programa **AWS re/Star
 > "Lazarus" es un nombre provisional.
 
 Lazarus busca vacantes en varios portales, las compara con el CV del usuario, escribe cartas de presentación
-y muestra qué piden las empresas. Todo corre en la computadora del usuario. La IA es **Claude**, mediante
-`claude -p` y la suscripción local de Claude Code.
+y muestra qué piden las empresas. Todo corre en la computadora del usuario.
+
+El asistente de IA es elegible en **Configuración → Asistente de IA**:
+
+- **Claude**: la CLI `claude -p` con la suscripción local de Claude Code (opción histórica).
+- **ChatGPT (Codex)**: la CLI `codex exec` de OpenAI, autenticada con la suscripción de ChatGPT
+  (Plus o Pro). El uso lo cubre el plan de ChatGPT, **sin costo de API aparte**.
+
+Ambos corren localmente, reciben el prompt por stdin y devuelven JSON validado contra un schema.
+El resto de la app (búsqueda, score, cartas, entrevistas) no cambia según el proveedor.
+
+> Nota: la suscripción de ChatGPT **no** incluye acceso a la API de OpenAI; por eso Lazarus usa
+> Codex CLI (incluido en el plan) y no la API con clave.
 
 **Lazarus nunca aplica a una vacante.** El usuario aplica en el portal original.
 
@@ -19,7 +30,7 @@ y muestra qué piden las empresas. Todo corre en la computadora del usuario. La 
 | Búsqueda | Bright Data (LinkedIn Jobs, Indeed, Glassdoor) y Firecrawl (lista configurable de portales: Computrabajo, OCC, Bumeran, Get on Board…). Sin duplicados. |
 | Ubicación | Ciudad o región y varias zonas/localidades libres. Obligatoria en la interfaz salvo búsqueda solo remota. Opción de agregar la ubicación al texto de búsqueda. |
 | Selección de portales | Área del trabajo, prioridad para portales especializados, consultoras regionales y opción de incluir bolsas gubernamentales. |
-| APIs y feeds públicos | Get on Board, Himalayas, Remote OK, Remotive, Jobicy, We Work Remotely y Remote Frontend/Backend/Java Jobs. Sin claves ni consumo de Bright Data/Firecrawl. |
+| APIs y feeds públicos | Get on Board, Himalayas, Remote OK, Remotive, Jobicy y We Work Remotely (general y programación). Sin claves ni consumo de Bright Data/Firecrawl. |
 | Ranking | Claude analiza cada vacante. Python calcula un score de 0 a 100. Claude explica las 10 mejores. |
 | Carta | Claude escribe una carta con hechos del CV. El usuario la edita y la descarga en DOCX. |
 | Mercado | Top skills, brecha CV vs mercado, seniority, modalidad y salarios publicados. |
@@ -47,14 +58,73 @@ Decisiones principales:
 - **El CV solo sale hacia Claude.** Bright Data y Firecrawl solo reciben rol, ubicación y dominios.
 - **Datos fuera del repositorio** (`~/.lazarus`): base SQLite, logs y claves cifradas.
 
+### Cambios de la versión 0.14.0
+
+- **Setup del asistente de IA como asistente de primera ejecución (wizard), dentro de la app.** El instalador vuelve a ser **silencioso** (ya no corta la barra de progreso con diálogos). Al abrir Lazarus por primera vez, si el asistente no está conectado, la pantalla de inicio te muestra el **estado de Claude / Codex / Ollama**, te deja **elegir** cuál usar y te guía para **instalarlo y conectarlo** ahí mismo. Como corre con tu usuario, el CLI queda en tu PATH (sin permisos de administrador) y cierra SEC-011.
+- **Codex: compatibilidad de versiones (arreglo).** `codex exec` rechazaba `-a` en algunas versiones (`error: unexpected argument '-a' found`). Ahora Lazarus detecta con `codex exec --help` qué flags soporta la versión instalada y solo agrega los que existen (sandbox de solo lectura y sin aprobaciones cuando están disponibles).
+
+### Cambios de la versión 0.13.0
+
+- **Setup del asistente de IA en el instalador (lo que faltaba).** El instalador ahora:
+  1. **Detecta y muestra** si tenés Claude CLI, Codex CLI y Ollama.
+  2. **Pregunta cuál querés usar** (ChatGPT/Codex, Claude u Ollama).
+  3. **Instala el que falte ahí mismo**, en una carpeta fija de la instalación (`…\Lazarus\clis`) con `npm --prefix`, de modo que la app **siempre lo encuentra** (no depende del PATH ni del perfil del administrador, que era el motivo por el que antes seguía diciendo «Falta instalar»).
+  4. **Preselecciona** ese proveedor en la app al abrirla.
+- La app ahora busca el CLI primero en `…\Lazarus\clis`, y respeta el proveedor elegido en el instalador la primera vez.
+- **Ollama como proveedor** ahora se aplica correctamente (antes `apply_settings` solo tomaba Claude/Codex).
+- El botón **Instalar** de la pantalla de inicio sigue disponible como respaldo (instala en tu usuario, sin administrador), por si Node/npm no estaba al momento de instalar.
+- Nota de seguridad: instalar el CLI por npm desde el instalador corre elevado (SEC-011 queda como riesgo aceptado para este paso), acotado a `…\Lazarus\clis` y a los paquetes oficiales de OpenAI/Anthropic. Las rutas del instalador siguen con ruta completa (SEC-003).
+
+### Cambios de la versión 0.12.0
+
+- **Instalación del asistente de IA desde la app (arreglo).** Si falta Claude Code o Codex, la pantalla de inicio tiene un botón **Instalar** real que corre `npm install -g` **en tu usuario** (no como administrador): así el CLI queda en tu PATH y Lazarus lo encuentra. Antes el instalador lo instalaba como administrador, bajo otro perfil, y la app seguía diciendo «Falta instalar».
+- **Endurecimiento de seguridad (ver FINDINGS.md):**
+  - **SEC-001:** toda la salida del asistente de IA y de terceros pasa por un filtro (`safe_md`) que neutraliza imágenes Markdown, para que una vacante con inyección de prompt no pueda filtrar datos del CV con una imagen remota.
+  - **SEC-011 / SEC-003:** el instalador ya no ejecuta `npm install -g` como administrador (se movió a la app, en contexto de usuario) y usa rutas completas a `powershell.exe`, `where.exe` y `taskkill.exe`.
+  - **SEC-002:** `claude -p` se aísla con `--strict-mcp-config` y una configuración MCP vacía (si la versión instalada lo soporta), para que el texto de terceros no pueda usar los servidores MCP del usuario.
+
+### Cambios de la versión 0.11.0
+
+- **Modelos locales (Ollama).** Nuevo asistente en **Configuración → Asistente de IA**: conecta con un servidor Ollama local (`http://localhost:11434`) sin consumir plan ni salir a internet. Se configuran host, modelo y modelo económico para analizar vacantes; el estado muestra la conexión y los modelos disponibles. Aviso: los modelos locales chicos a veces no respetan el formato JSON y pueden fallar en tareas estructuradas.
+- **Instalación con permisos de administrador.** El instalador se eleva a administrador, instala en `Archivos de programa` y registra en HKLM (para todos los usuarios). Si no encuentra Claude Code ni Codex, **pregunta de cuál tenés suscripción paga** e instala esa CLI automáticamente (`@anthropic-ai/claude-code` o `@openai/codex`) con npm.
+- **Varios CV (biblioteca de CVs).** En **Mi CV**, sección **Mis CVs**: renombrá, activá («Usar») o borrá cada versión del CV, y subí nuevas. El CV activo es el que se usa para puntuar y preparar.
+- **Importar skills desde GitHub.** En **Mi CV**, traé tu usuario de GitHub y Lazarus deriva skills de los lenguajes y temas de tus repos, los suma a tu perfil y recalcula los puntajes.
+- **Chequeo ATS** en **CV a medida**: simula cómo un sistema ATS lee tu CV frente a la postulación —puntaje 0-100, keywords presentes y faltantes, problemas de formato y sugerencias.
+- **Simulacro de entrevista por texto** en **Preparar entrevista**: una entrevista completa, una pregunta a la vez, con nota de 0 a 100 y devolución (fortalezas, mejoras y una versión mejorada) por respuesta, más una nota promedio al final.
+- **Búsquedas monitoreadas.** Marcá una plantilla como *monitoreada* y revisala cada tanto desde la sección **Búsquedas monitoreadas**, que recuerda la última fecha de revisión.
+
+### Cambios de la versión 0.10.0
+
+- **Detección del asistente de IA más robusta.** En Configuración, el campo de ruta y un botón **Volver a comprobar** aparecen junto al error si no se encuentra Claude/Codex, más **Reiniciar Lazarus**. La búsqueda automática de Codex cubre más ubicaciones (prefix real de npm, pnpm, winget, Program Files\nodejs).
+- **Instalador:** si no hay Claude ni Codex y hay Node/npm, ofrece **instalar Codex automáticamente** (`npm i -g @openai/codex`); si falta Node, guía. Cierre de procesos más robusto (mata el árbol de python/pythonw) para no dejar huérfanos que bloqueen la instalación. La app también cierra su árbol de procesos al salir.
+- **Presentación de resultados:** en Vacantes se muestra cuántas se encontraron, cuántas se analizaron y con cuántas hay afinidad; si no hay afinidad, sugiere mejorar el CV/perfil.
+- **Eliminar vacantes:** seleccioná filas en la tabla y eliminálas; quedan ocultas en todas las búsquedas (reversible con «Mostrar las ocultas»).
+- **Filtro de idioma** de la vacante en la búsqueda y en Vacantes.
+- **Filtro por área real:** cada vacante se clasifica por área (tecnología, administración, ventas…); buscando en tecnología no aparecen roles administrativos (p. ej. un «SOC» administrativo). Un toggle permite ver todas las áreas.
+- **Plantillas de búsqueda:** guardá un conjunto de filtros y relanzá la búsqueda con un clic.
+- **Resultados en preparación:** se conservan solo las 2 búsquedas más recientes.
+- **Zona horaria local:** los timestamps se muestran en la hora del equipo (se siguen guardando en UTC).
+- **Guía de salario** en Preparar entrevista: sugiere un rango bruto a pedir con datos de mercado recientes de LATAM y conversión aproximada a USD.
+- Resguardo del pre-filtro: si ninguna vacante coincide con el CV, no se omiten todas.
+
+### Cambios de la versión 0.9.0
+
+- **Segundo asistente de IA: ChatGPT (Codex).** Elegible en **Configuración → Asistente de IA**, junto a Claude. Usa la suscripción de ChatGPT (Plus/Pro) vía `codex exec`, sin costo de API aparte.
+- **Selección de modelo.** El modelo de Claude ahora es **Sonnet** por defecto (antes tomaba el default de la CLI). En Configuración se puede elegir entre Opus, Sonnet y Haiku —o un identificador específico— y un **modelo económico aparte para analizar vacantes** (Haiku por defecto), que es la parte de alto volumen.
+- **Optimización de tokens en la búsqueda.** Un **pre-filtro por reglas** (coincidencia de skills del CV) decide qué vacantes analiza la IA, con un **tope configurable** de vacantes analizadas por búsqueda (`[search] max_analyze`). Las que quedan fuera se marcan como *omitidas* y se pueden analizar después con un botón. Repetir una búsqueda reciente (**Buscar de nuevo**) ahora **pide confirmación** antes de volver a consumir plan.
+- **Puestos similares.** El término de búsqueda se expande a puestos relacionados (por ejemplo, «SOC» incluye «security analyst» y «analista de seguridad»), con un mapa curado por defecto y la opción de sugerir más con IA. Se controla con dos casillas en el formulario de búsqueda.
+- **Instalador.** Verifica si el equipo tiene Claude Code o Codex; si no hay ninguno, avisa pero permite continuar.
+- Se retiraron los feeds específicos de desarrollo (Remote Frontend/Backend/Java Jobs) del buscador.
+
 ### Cambios de la versión 0.8.0
 
-En **Buscar empleo → Más portales conectados directamente** se agregaron estas diez fuentes:
-Get on Board, Himalayas, Remote OK, Remotive, Jobicy, We Work Remotely (general y programación),
-Remote Frontend Jobs, Remote Backend Jobs y Remote Java Jobs. Se activan por defecto si son
-compatibles con la modalidad y el área del trabajo. Puedes desmarcarlas y cambiar el límite de
-vacantes por fuente (25 por defecto). Get on Board también admite posiciones presenciales e híbridas;
-las otras fuentes publican empleo remoto.
+En **Buscar empleo → Más portales conectados directamente** están disponibles estas fuentes:
+Get on Board, Himalayas, Remote OK, Remotive, Jobicy y We Work Remotely (general y programación).
+Se activan por defecto si son compatibles con la modalidad y el área del trabajo. Puedes desmarcarlas
+y cambiar el límite de vacantes por fuente (25 por defecto). Get on Board también admite posiciones
+presenciales e híbridas; las otras fuentes publican empleo remoto.
+
+> Los feeds específicos de desarrollo (Remote Frontend/Backend/Java Jobs) se retiraron en una versión posterior.
 
 Solo se envían palabras de búsqueda y filtros de país a estos portales. Nunca el CV ni su perfil.
 Las búsquedas directas no consumen Bright Data o Firecrawl; la revisión de cada nueva vacante
@@ -75,13 +145,11 @@ respetan en el ranking. Los fallos de una fuente no interrumpen las demás.
 La búsqueda de Get on Board requiere `expand` como un arreglo JSON y rechaza combinar
 `country_code` con `remote`; el filtro restante se aplica localmente. Si su respuesta no trae
 `public_url`, se obtiene el enlace de su feed oficial por el identificador de la vacante.
-Remote Java Jobs usa `feed.xml` (la dirección `feed.xm` está incompleta).
 
 Referencias de los proveedores: [Get on Board](https://www.getonbrd.com/api-doc),
 [Himalayas](https://himalayas.app/docs/remote-jobs-api), [Remote OK](https://remoteok.com/api),
-[Remotive](https://github.com/remotive-com/remote-jobs-api), [Jobicy](https://github.com/Jobicy/remote-jobs-api),
-[We Work Remotely](https://weworkremotely.com/remote-job-rss-feed) y
-[Remote Frontend/Backend/Java Jobs](https://www.remotefrontendjobs.com/developers).
+[Remotive](https://github.com/remotive-com/remote-jobs-api), [Jobicy](https://github.com/Jobicy/remote-jobs-api) y
+[We Work Remotely](https://weworkremotely.com/remote-job-rss-feed).
 
 ### Cambios de la versión 0.7.1
 
@@ -132,10 +200,11 @@ Se buscan únicamente páginas públicas e indexadas; una oferta detrás de un i
 1. Descargue `Lazarus-Setup-<versión>.exe` (ver *Releases*) y ejecútelo. No necesita permisos de administrador.
    SmartScreen puede advertir que no está firmado: **Más información → Ejecutar de todas formas**.
 2. Abra **Lazarus** desde el menú Inicio. El navegador abre la app.
-3. Si no hay sesión de Claude, use el botón **Iniciar sesión en Claude**.
+3. En **Configuración → Asistente de IA**, elija el proveedor e inicie sesión:
+   - **Claude**: botón **Iniciar sesión en Claude** (requiere [Claude Code](https://claude.com/download) 2.1.41+).
+   - **ChatGPT (Codex)**: botón **Iniciar sesión en ChatGPT** (requiere [Codex CLI](https://developers.openai.com/codex/cli/),
+     instalable con `npm i -g @openai/codex`, y una suscripción de ChatGPT Plus/Pro).
 4. En **Configuración**, pegue las claves de Firecrawl y Bright Data.
-
-Requisito aparte: [Claude Code](https://claude.com/download) 2.1.41 o superior.
 
 ## Desarrollo
 
@@ -200,7 +269,9 @@ y la [documentación de SignTool](https://learn.microsoft.com/en-us/windows/win3
 app.py, views/            UI de Streamlit (sin lógica de negocio)
 launcher.py               lanzador de Windows (una instancia, solo 127.0.0.1)
 lazarus/services.py       casos de uso que llama la UI
-lazarus/claude_client.py  única puerta a claude -p (prompts/ y schemas/)
+lazarus/llm.py            capa de proveedor: elige y despacha a Claude o Codex
+lazarus/claude_client.py  puerta a claude -p (prompts/ y schemas/)
+lazarus/codex_client.py   puerta a codex exec (mismos prompts/ y schemas/)
 lazarus/sources/          Bright Data y Firecrawl
 lazarus/normalize.py      URLs, skills canónicas y duplicados
 lazarus/scoring.py        score determinista

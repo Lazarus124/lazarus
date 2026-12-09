@@ -5,6 +5,7 @@ carpeta temporal vacía. La salida se valida con --json-schema.
 """
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -15,6 +16,7 @@ import tempfile
 import threading
 from pathlib import Path
 
+from .llm import LLMAuthError, LLMError
 from .runlog import Run
 
 HERE = Path(__file__).parent
@@ -23,11 +25,24 @@ NO_WINDOW = {"creationflags": 0x08000000} if sys.platform == "win32" else {}
 DISALLOWED_TOOLS = "Bash,Edit,Write,Read,Glob,Grep,WebFetch,WebSearch,NotebookEdit,Task"
 
 
-class ClaudeError(Exception):
+@functools.lru_cache(maxsize=8)
+def _supports_flag(exe: str, flag: str) -> bool:
+    """¿La CLI instalada admite esta bandera? Se consulta `claude --help` una sola vez por binario.
+    Sirve para agregar banderas de aislamiento (SEC-002) solo si la versión las soporta, sin romper
+    versiones viejas. Ante cualquier duda (error, timeout), devuelve False."""
+    try:
+        proc = subprocess.run([exe, "--help"], capture_output=True, text=True, timeout=15, **NO_WINDOW)
+        text = (proc.stdout or "") + (proc.stderr or "")
+        return flag in text
+    except Exception:  # noqa: BLE001
+        return False
+
+
+class ClaudeError(LLMError):
     pass
 
 
-class ClaudeAuthError(ClaudeError):
+class ClaudeAuthError(ClaudeError, LLMAuthError):
     """La sesión de Claude Code no es válida. Reintentar no sirve."""
 
 
@@ -54,10 +69,29 @@ def workdir() -> Path:
     return d
 
 
+def bundled_cli_dir() -> Path:
+    """Carpeta donde el instalador de Windows deja los CLI (npm --prefix "$INSTDIR\\clis").
+
+    La app corre desde $INSTDIR\\app\\launcher.py, así que __file__ está en
+    $INSTDIR\\app\\lazarus\\claude_client.py → parents[2] = $INSTDIR. Así la app encuentra el CLI
+    aunque no esté en el PATH y aunque lo haya instalado el instalador (elevado): queda en una
+    ubicación fija bajo la instalación, no en el perfil del administrador."""
+    return Path(__file__).resolve().parents[2] / "clis"
+
+
+def _bundled(*names: str) -> list[Path]:
+    d = bundled_cli_dir()
+    return [d / n for n in names]
+
+
 def resolve_binary(binary: str = "claude") -> str | None:
-    """Busca la CLI: ruta configurada, PATH y ubicaciones típicas de Windows."""
+    """Busca la CLI: ruta configurada, carpeta del instalador, PATH y ubicaciones típicas."""
     if binary and Path(binary).is_file():
         return str(Path(binary))
+    # Carpeta del instalador primero: es la ubicación fija y predecible en Windows.
+    for c in _bundled("claude.cmd", "claude.exe", "claude"):
+        if c.is_file():
+            return str(c)
     found = shutil.which(binary or "claude")
     if found:
         return found
@@ -77,30 +111,51 @@ def resolve_binary(binary: str = "claude") -> str | None:
 class ClaudeClient:
     # Tareas que generan textos largos: necesitan más tiempo y no se reintentan si se agota.
     LONG_TASKS = {"interview_prep", "interview_stage", "tailor_cv", "company_research", "cover_letter",
-                  "learning_plan", "learning_resources"}
+                  "learning_plan", "learning_resources", "salary_guide"}
+    # Tareas de alto volumen y bajo riesgo: pueden usar un modelo más económico para ahorrar.
+    ANALYSIS_TASKS = {"extract_job"}
 
     def __init__(self, binary: str = "claude", timeout: int = 120, retries: int = 1, runner=subprocess.run,
-                 long_timeout: int = 360):
+                 long_timeout: int = 360, model: str | None = None, analysis_model: str | None = None):
         self.binary = binary
         self.timeout = timeout
         self.long_timeout = long_timeout
         self.retries = retries
         self.runner = runner
+        self.model = model or None
+        self.analysis_model = analysis_model or None
 
-    def command(self, schema: dict) -> list[str]:
+    def model_for(self, task: str | None) -> str | None:
+        """Modelo económico para las tareas de análisis masivo; el principal para el resto."""
+        if task in self.ANALYSIS_TASKS and self.analysis_model:
+            return self.analysis_model
+        return self.model
+
+    def command(self, schema: dict, task: str | None = None) -> list[str]:
         exe = resolve_binary(self.binary) or self.binary
-        return [
+        cmd = [
             exe, "-p",
             "--output-format", "json",
             "--json-schema", json.dumps(schema, separators=(",", ":")),
             "--disallowedTools", DISALLOWED_TOOLS,
         ]
+        # SEC-002: aislar la llamada del entorno del usuario. Claude procesa texto de terceros
+        # (vacantes, páginas web); sin esto, una inyección de prompt podría usar los servidores MCP
+        # del usuario (correo, Drive, GitHub) con permiso automático. --strict-mcp-config ignora
+        # toda configuración MCP del usuario y usa solo la que pasamos (vacía). Solo se agrega si la
+        # versión instalada lo soporta, para no romper CLIs viejas.
+        if _supports_flag(exe, "--strict-mcp-config"):
+            cmd += ["--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
+        model = self.model_for(task)
+        if model:
+            cmd += ["--model", model]
+        return cmd
 
     def run(self, task: str, data: str, run: Run) -> dict:
         prompt = load_prompt(task)
         schema = load_schema(task)
         stdin = f"{prompt}\n\n{data}"
-        cmd = self.command(schema)
+        cmd = self.command(schema, task)
         long = task in self.LONG_TASKS
         timeout = max(self.timeout, self.long_timeout) if long else self.timeout
         last: Exception | None = None

@@ -1,0 +1,24 @@
+{
+  "type": "object",
+  "required": ["suggested_range", "period", "rationale", "factors", "negotiation_tips", "confidence"],
+  "properties": {
+    "suggested_range": {"type": "string"},
+    "currency": {"type": ["string", "null"]},
+    "usd_range": {"type": ["string", "null"]},
+    "period": {"type": "string", "enum": ["month", "year", "unknown"]},
+    "rationale": {"type": "string"},
+    "factors": {"type": "array", "items": {"type": "string"}},
+    "negotiation_tips": {"type": "array", "items": {"type": "string"}},
+    "confidence": {"type": "string", "enum": ["low", "medium", "high"]},
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["title", "url"],
+        "properties": {"title": {"type": ["string", "null"]}, "url": {"type": "string"}},
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

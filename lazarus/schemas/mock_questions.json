@@ -1,0 +1,8 @@
+{
+  "type": "object",
+  "required": ["questions"],
+  "properties": {
+    "questions": {"type": "array", "items": {"type": "string"}}
+  },
+  "additionalProperties": false
+}

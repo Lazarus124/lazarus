@@ -3,10 +3,11 @@ import pandas as pd
 import streamlit as st
 
 from lazarus.services import SOURCE_LABELS
+from lazarus.search_filters import SECTORS
 from lazarus.documents import cv_to_docx
 from lazarus.ui import (FRESHNESS, LEVEL_LABELS, MODALITY, SENIORITY, TRACK_LABELS, actions, age_label, chips,
-                        open_folder, page, render_research, section, show_error, stats, task_box, tracking_buttons,
-                        watch_tasks)
+                        local_time, open_folder, page, render_research, section, show_error, stats, task_box,
+                        tracking_buttons, watch_tasks)
 
 app = page("Vacantes recomendadas", "Las posiciones de tus búsquedas, ordenadas por afinidad con tu CV.")
 
@@ -33,7 +34,7 @@ def _work_label(s: dict) -> str:
     return (" · " + ", ".join(parts)) if parts else ""
 
 
-labels = {s["id"]: f"{s['keyword']}{_work_label(s)}{' · ' + SENIORITY.get(s['level'], '') if s.get('level') else ''} · {s['location'] or ''} {s['country'] or ''} · {s['jobs']} ofertas · {s['created_at'][8:10]}/{s['created_at'][5:7]} {s['created_at'][11:16]}"
+labels = {s["id"]: f"{s['keyword']}{_work_label(s)}{' · ' + SENIORITY.get(s['level'], '') if s.get('level') else ''} · {s['location'] or ''} {s['country'] or ''} · {s['jobs']} ofertas · {local_time(s['created_at'])}"
           for s in searches}
 labels = {None: "Todas las búsquedas", **labels}
 default = st.session_state.get("search_id", searches[0]["id"])
@@ -75,6 +76,26 @@ if sid:
     top_r.download_button("Informe", app.export_search(sid), icon=":material/download:", use_container_width=True,
                           file_name=f"lazarus_busqueda_{sid}.zip", mime="application/zip",
                           help="Descarga un informe de esta búsqueda para soporte: qué se buscó, en qué fuentes, qué llegó y los errores.")
+    cnt = app.search_counts(sid)
+    resumen = f"**Se encontraron {cnt['found']} vacantes.** Se analizaron {cnt['analyzed']}"
+    if cnt["skipped"]:
+        resumen += f" · {cnt['skipped']} omitidas"
+    if cnt["pending"]:
+        resumen += f" · {cnt['pending']} en revisión"
+    st.markdown(resumen + ".")
+    if cnt["analyzed"]:
+        hi = f" ({cnt['affinity_high']} con afinidad alta ≥60%)" if cnt["affinity_high"] else ""
+        st.markdown(f"Tu perfil tiene afinidad (≥40%) con **{cnt['with_affinity']}** de ellas{hi}.")
+    if cnt["analyzed"] and cnt["with_affinity"] == 0:
+        st.warning("Ninguna vacante supera el 40% de afinidad con tu perfil. Conviene reforzar tu CV/perfil antes de "
+                   "postularte: sumá skills, certificaciones o proyectos de los puestos que buscás. En **Mi CV → "
+                   "Corregir mi perfil** lo ajustás, y en **Qué pide el mercado** ves las skills más pedidas.",
+                   icon=":material/tips_and_updates:")
+        cta = actions()
+        if cta.button("Mejorar mi CV", icon=":material/description:"):
+            st.switch_page("views/1_CV.py")
+        if cta.button("Ver qué pide el mercado", icon=":material/insights:"):
+            st.switch_page("views/5_Mercado.py")
 import json
 
 from lazarus.normalize import FRESHNESS_DAYS
@@ -108,10 +129,23 @@ with st.expander("Filtros", icon=":material/tune:"):
     show_closed = c1.toggle("Incluir posiciones cerradas", value=False,
                             help="Las que ya no reciben postulaciones (según la página o una verificación).")
     show_hidden = c2.toggle("Mostrar las que marqué como «No me gusta» u ocultas", value=False)
+    LANGS = {"es": "Español", "en": "Inglés", "pt": "Portugués"}
+    search_langs = [la for la in (json.loads((search or {}).get("options_json") or "{}").get("languages") or []) if la in LANGS]
+    langs = st.multiselect("Idioma de la vacante", list(LANGS), default=search_langs, format_func=LANGS.get,
+                           key=f"lang_{sid}", placeholder="Cualquiera")
+    search_sector = json.loads((search or {}).get("options_json") or "{}").get("sector")
+    include_other_fields = False
+    if search_sector and search_sector != "general":
+        include_other_fields = st.toggle(
+            f"Incluir vacantes de otras áreas (buscaste en {SECTORS.get(search_sector, search_sector)})",
+            value=False, key=f"otherfield_{sid}",
+            help="Por defecto se muestran solo las del área buscada; así un «SOC» de tecnología no trae roles "
+                 "administrativos. Actívalo para ver todas las áreas.")
 rows = app.ranking(sid, other_countries=others, my_level_only=my_level,
                    max_age_days=FRESHNESS_DAYS.get(fresh), include_undated=undated,
                    include_closed=show_closed, include_hidden=show_hidden,
-                   modalities=mods or [], part_time_only=pt, include_unknown_modality=unknown_mod)
+                   modalities=mods or [], part_time_only=pt, include_unknown_modality=unknown_mod,
+                   languages=langs or None, include_other_fields=include_other_fields)
 if not rows:
     st.info("Esta búsqueda todavía no tiene posiciones revisadas con estos filtros.", icon=":material/filter_alt_off:")
     st.stop()
@@ -127,11 +161,21 @@ table = pd.DataFrame([{
     "Enlace": r["url"],
     "Portal": where(r["source"]),
 } for r in rows])
-st.caption(f"{len(rows)} posiciones")
-st.dataframe(table, hide_index=True, use_container_width=True,
+st.caption(f"{len(rows)} posiciones · seleccioná filas (casillas a la izquierda) para eliminarlas de tus búsquedas.")
+event = st.dataframe(table, hide_index=True, use_container_width=True, on_select="rerun",
+             selection_mode="multi-row", key=f"tbl_{sid}",
              column_config={"Afinidad": st.column_config.ProgressColumn("Afinidad", min_value=0, max_value=100, format="%d", width="small"),
                             "Puesto": st.column_config.TextColumn(width="medium"),
                             "Enlace": st.column_config.LinkColumn("Posición", display_text="Abrir", width="small")})
+sel = list(event.selection.rows) if getattr(event, "selection", None) else []
+if sel:
+    sel_ids = [rows[i]["job_id"] for i in sel if i < len(rows)]
+    if st.button(f"Eliminar {len(sel_ids)} vacante(s) seleccionada(s)", icon=":material/delete:", type="primary"):
+        app.hide_jobs(sel_ids)
+        st.toast(f"{len(sel_ids)} vacante(s) eliminada(s). No volverán a aparecer en tus búsquedas.",
+                 icon=":material/check_circle:")
+        st.rerun()
+    st.caption("Se ocultan de todas tus búsquedas. Para recuperarlas, activá «Mostrar las ocultas» en Filtros.")
 
 section("Por qué te recomendamos cada posición", "lightbulb")
 watch_tasks(app, [k for r in rows[:30] for k in (f"company:{r['job_id']}", f"cv:{r['job_id']}", f"verify:{r['job_id']}")])

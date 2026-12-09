@@ -1,0 +1,13 @@
+{
+  "type": "object",
+  "required": ["ats_score", "verdict", "present_keywords", "missing_keywords", "formatting_issues", "suggestions"],
+  "properties": {
+    "ats_score": {"type": "integer", "minimum": 0, "maximum": 100},
+    "verdict": {"type": "string", "enum": ["strong", "medium", "weak"]},
+    "present_keywords": {"type": "array", "items": {"type": "string"}},
+    "missing_keywords": {"type": "array", "items": {"type": "string"}},
+    "formatting_issues": {"type": "array", "items": {"type": "string"}},
+    "suggestions": {"type": "array", "items": {"type": "string"}}
+  },
+  "additionalProperties": false
+}

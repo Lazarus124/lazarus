@@ -10,6 +10,7 @@ pages = {
         st.Page("views/9_Seguimiento.py", title="Mis postulaciones", icon=":material/bookmark:"),
     ],
     "Prepárate": [
+        st.Page("views/11_CVMedida.py", title="CV a medida", icon=":material/tune:"),
         st.Page("views/4_Carta.py", title="Carta de presentación", icon=":material/edit_note:"),
         st.Page("views/8_Entrevista.py", title="Preparar entrevista", icon=":material/forum:"),
         st.Page("views/5_Mercado.py", title="Qué pide el mercado", icon=":material/insights:"),

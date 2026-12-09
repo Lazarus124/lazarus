@@ -67,6 +67,33 @@ with st.expander("Sobre la empresa", expanded=False, icon=":material/apartment:"
             app.worker.submit_call(f"Investigando {job['company']}", f"company:{job_id}", app.research_company, job_id)
             st.rerun()
 
+# --------------------------------------------------------- salario a pedir
+watch_tasks(app, [f"salary:{job_id}"])
+with st.expander("¿Cuánto pedir de sueldo?", expanded=False, icon=":material/payments:"):
+    guide = app.get_salary_guide(job_id)
+    state = task_box(app, f"salary:{job_id}", "Buscando datos de salario de mercado")
+    if guide:
+        st.markdown(f"### {guide.get('suggested_range', '')}")
+        if guide.get("usd_range"):
+            st.caption(f"≈ {guide['usd_range']}")
+        conf = {"high": "alta", "medium": "media", "low": "baja"}.get(guide.get("confidence"), "")
+        st.caption(f"Confianza: {conf}. Es una referencia orientativa, no una cifra definitiva: contrástala con tu contexto.")
+        if guide.get("rationale"):
+            st.write(guide["rationale"])
+        if guide.get("factors"):
+            st.markdown("**Qué influye en el número**\n" + "\n".join(f"- {x}" for x in guide["factors"]))
+        if guide.get("negotiation_tips"):
+            st.markdown("**Cómo pedirlo**\n" + "\n".join(f"- {x}" for x in guide["negotiation_tips"]))
+        if guide.get("sources"):
+            st.caption("Fuentes: " + " · ".join(f"[{s.get('title') or s['url']}]({s['url']})" for s in guide["sources"][:6]))
+    if state != "busy":
+        st.caption("Busca datos de mercado recientes de LATAM (búsqueda web con Firecrawl) y sugiere un rango BRUTO para "
+                   "esta posición, con una conversión aproximada a USD. Requiere la clave de Firecrawl.")
+        if st.button("Actualizar estimación" if guide else "Estimar cuánto pedir", key=f"salbtn_{job_id}",
+                     icon=":material/payments:"):
+            app.worker.submit_call("Estimando salario", f"salary:{job_id}", app.salary_guide, job_id)
+            st.rerun()
+
 # --------------------------------------------------------- proceso de entrevistas
 section("Tu proceso de entrevistas", "route")
 prep = app.get_interview_prep(job_id)  # guías de versiones anteriores: se usan si existen
@@ -230,3 +257,64 @@ if prep and (prep.get("topics_to_review") or prep.get("points_to_clarify")):
         for label, items in (("Temas para repasar", prep.get("topics_to_review")), ("Puntos para aclarar en el proceso", prep.get("points_to_clarify"))):
             if items:
                 st.markdown(f"**{label}**\n" + "\n".join(f"- {x}" for x in items))
+
+# ------------------------------------------------------- simulacro de entrevista
+section("Simulacro de entrevista", "forum",
+        "Una entrevista completa por texto: respondé una pregunta a la vez y recibí una nota y una devolución de cada respuesta.")
+mkey = f"mock:{job_id}"
+watch_tasks(app, [mkey])
+mstate = task_box(app, mkey, "Preparando las preguntas del simulacro")
+mtask = app.worker.latest_for_key(mkey)
+sim = st.session_state.setdefault("mock", {})
+if mstate == "done" and mtask and mtask.result and sim.get("job") != job_id:
+    sim.clear()
+    sim.update(job=job_id, questions=mtask.result, idx=0, scores=[], fb=None)
+
+if sim.get("job") != job_id or not sim.get("questions"):
+    if mstate != "busy" and st.button("Empezar simulacro", type="primary", icon=":material/play_arrow:", key=f"mock_start_{job_id}"):
+        app.worker.submit_call("Preparando simulacro", mkey, app.mock_questions, job_id)
+        st.rerun()
+    st.caption("Lazarus arma preguntas a partir de esta posición y tu CV. Respondés por texto y evalúa cada respuesta de 0 a 100.")
+else:
+    qs = sim["questions"]
+    i = sim["idx"]
+    if i < len(qs):
+        st.progress(i / len(qs), text=f"Pregunta {i + 1} de {len(qs)}")
+        with st.container(border=True):
+            st.markdown(f"**{qs[i]}**")
+            ans = st.text_area("Tu respuesta", height=160, key=f"mock_ans_{job_id}_{i}",
+                               placeholder="Respondé como lo harías en la entrevista.")
+            if sim.get("fb") is None:
+                if st.button("Enviar respuesta", type="primary", disabled=not ans.strip(), key=f"mock_send_{job_id}_{i}"):
+                    with st.spinner("Evaluando tu respuesta..."):
+                        try:
+                            sim["fb"] = app.mock_feedback(job_id, qs[i], ans)
+                            st.rerun()
+                        except Exception as exc:  # noqa: BLE001
+                            show_error(exc, "No se pudo evaluar la respuesta")
+            else:
+                f = sim["fb"]
+                st.markdown(f"**Nota:** {f['score']}/100")
+                st.progress(min(int(f.get("score", 0)), 100) / 100)
+                if f.get("strengths"):
+                    st.markdown("**Lo que estuvo bien**\n" + "\n".join(f"- {x}" for x in f["strengths"]))
+                if f.get("improvements"):
+                    st.markdown("**Para mejorar**\n" + "\n".join(f"- {x}" for x in f["improvements"]))
+                st.markdown("**Una versión mejorada de tu respuesta**")
+                st.info(f.get("better_answer", ""))
+                if st.button("Siguiente pregunta" if i + 1 < len(qs) else "Ver resultado", type="primary",
+                             key=f"mock_next_{job_id}_{i}"):
+                    sim["scores"].append(f.get("score", 0))
+                    sim["idx"] = i + 1
+                    sim["fb"] = None
+                    st.rerun()
+    else:
+        avg = round(sum(sim["scores"]) / len(sim["scores"])) if sim["scores"] else 0
+        with st.container(border=True):
+            st.markdown(f"#### Simulacro terminado · Nota promedio: **{avg}/100**")
+            st.progress(min(avg, 100) / 100)
+            st.caption("Es una nota orientativa según tus respuestas. Repetí el simulacro para practicar con otras preguntas.")
+        if st.button("Hacer otro simulacro", icon=":material/refresh:", key=f"mock_again_{job_id}"):
+            st.session_state.pop("mock", None)
+            app.worker.submit_call("Preparando simulacro", mkey, app.mock_questions, job_id)
+            st.rerun()

@@ -25,15 +25,32 @@ def fake_outputs(stdin: str) -> dict:
         if "No es vacante" in vac:
             return {"is_job_posting": False, "title": None, "company": None, "country": None, "city": None,
                     "modality": "unknown", "seniority": "unknown", "skills_required": [], "skills_nice": [],
-                    "years_min": None, "language": None, "salary": None, "posted_days_ago": None, "is_closed": False, "employment_type": "unknown"}
+                    "years_min": None, "language": None, "salary": None, "posted_days_ago": None, "is_closed": False,
+                    "employment_type": "unknown", "field": "other"}
         return {"is_job_posting": True, "title": None, "company": None, "country": "MX", "city": "Guadalajara",
                 "modality": "remote" if "Remoto" in vac else "hybrid" if "Híbrido" in vac else "onsite", "seniority": "junior",
                 "skills_required": ["aws", "linux", "terraform"], "skills_nice": ["python"], "years_min": 1,
                 "language": "es", "salary": {"min": 20000, "max": 30000, "currency": "MXN", "period": "month"},
                 "posted_days_ago": 40 if "vieja" in vac else 2, "is_closed": "CERRADA_MARCA" in vac,
-                "employment_type": "part_time" if "medio tiempo" in vac else "full_time"}
+                "employment_type": "part_time" if "medio tiempo" in vac else "full_time",
+                "field": "administration" if "Pasteler" in vac or "tienda de ropa" in vac else "technology"}
     if stdin.startswith("Eres un orientador"):
         return {"reasons": ["Domina AWS y Linux."], "risks": ["No muestra Terraform."]}
+    if stdin.startswith("Actúas como un sistema ATS"):
+        return {"ats_score": 72, "verdict": "medium", "present_keywords": ["aws", "linux"],
+                "missing_keywords": ["terraform"], "formatting_issues": [],
+                "suggestions": ["Agregá Terraform a tus skills.", "Cuantificá un logro con AWS."]}
+    if stdin.startswith("Eres un entrevistador que prepara un simulacro"):
+        return {"questions": ["¿Por qué este puesto?", "¿Qué es una VPC?", "Contá un conflicto de equipo."]}
+    if stdin.startswith("Eres un coach de entrevistas laborales. Evaluás"):
+        return {"score": 70, "strengths": ["Clara"], "improvements": ["Usá un ejemplo concreto"],
+                "better_answer": "En mi experiencia con AWS..."}
+    if stdin.startswith("Eres un asesor de compensaciones"):
+        return {"suggested_range": "ARS 1.800.000 – 2.400.000 brutos por mes", "currency": "ARS",
+                "usd_range": "USD 1.500 – 2.000 por mes (aprox.)", "period": "month",
+                "rationale": "Según fuentes recientes de mercado.", "factors": ["seniority", "remoto"],
+                "negotiation_tips": ["Dar un rango, no un número exacto."], "confidence": "medium",
+                "sources": [{"title": "Sueldos IT", "url": "https://x.com"}]}
     if stdin.startswith("Eres un redactor"):
         return {"greeting": "Estimado equipo de Acme:", "paragraphs": ["P1.", "P2.", "P3."], "closing": "Saludos cordiales."}
     if stdin.startswith("Eres un analista que prepara a un candidato"):
@@ -155,6 +172,9 @@ def cfg(tmp_path):
     c = config.load(data_dir=tmp_path / "data")
     c["keys"] = {"firecrawl": "fc-test", "brightdata": "bd-test"}  # simula keys de .env
     c["logging"]["debug"] = False
+    c["search"]["max_query_terms"] = 1  # sin expansión por defecto en tests; se reactiva donde se prueba
+    c["search"]["prefilter"] = False    # sin pre-filtro ni tope por defecto en tests; se prueban aparte
+    c["search"]["max_analyze"] = 0
     return c
 
 

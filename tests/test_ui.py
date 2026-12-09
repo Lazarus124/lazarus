@@ -9,7 +9,8 @@ ROOT = Path(__file__).resolve().parent.parent
 # views/0_Inicio.py se prueba a través de app.py (usa enlaces del menú de navegación).
 PAGES = ["app.py", "views/1_CV.py", "views/2_Buscar.py", "views/3_Vacantes.py", "views/4_Carta.py",
          "views/5_Mercado.py", "views/6_Configuracion.py", "views/7_Corridas.py",
-         "views/8_Entrevista.py", "views/9_Seguimiento.py", "views/10_Tutor.py"]
+         "views/8_Entrevista.py", "views/9_Seguimiento.py", "views/10_Tutor.py",
+         "views/11_CVMedida.py"]
 
 
 @pytest.mark.parametrize("path", PAGES)
@@ -53,14 +54,12 @@ def test_page_loads_with_data(path, make_app, cfg, monkeypatch):
 
 def test_sidebar_shows_login_when_session_expired(tmp_path, monkeypatch):
     """Con la sesión vencida, la barra lateral ofrece «Iniciar sesión en Claude»."""
-    from lazarus import claude_client as cc
+    from lazarus import llm
     monkeypatch.setenv("LAZARUS_DATA_DIR", str(tmp_path))
-    monkeypatch.setattr(cc, "resolve_binary", lambda b="claude": "/bin/claude")
-    monkeypatch.setattr(cc, "auth_status", lambda b="claude", runner=None: {
+    monkeypatch.setattr(llm, "resolve_binary", lambda cfg: "/bin/claude")
+    monkeypatch.setattr(llm, "auth_status", lambda cfg: {
         "supported": True, "logged_in": False, "email": None, "detail": ""})
     import lazarus.ui as ui
-    monkeypatch.setattr(ui, "resolve_binary", cc.resolve_binary)
-    monkeypatch.setattr(ui, "auth_status", cc.auth_status)
     ui.get_app.clear()
     at = AppTest.from_file(str(ROOT / "views/1_CV.py"), default_timeout=30)
     at.run()
@@ -123,7 +122,7 @@ def test_profile_editor_separates_save_and_recalculate(make_app, monkeypatch):
     app = make_app()
     app.upload_cv("cv.docx", make_docx(CV_TEXT))
     monkeypatch.setattr(ui, "get_app", lambda: app)
-    monkeypatch.setattr(ui, "resolve_binary", lambda binary: None)
+    monkeypatch.setattr(ui.llm, "resolve_binary", lambda cfg: None)
     at = AppTest.from_file(str(ROOT / "views/1_CV.py"), default_timeout=30).run()
     next(t for t in at.text_area if t.label == "Habilidades (una por línea)").set_value("Networking\nTerraform")
     next(t for t in at.text_area if t.label == "Resumen de tu perfil").set_value("Perfil corregido")
@@ -153,7 +152,7 @@ def test_search_form_requires_location_and_submits_preferences(make_app, monkeyp
 
     app.worker = SimpleNamespace(active=lambda: [], tasks={}, submit_search=submit_search, get=lambda task_id: None)
     monkeypatch.setattr(ui, "get_app", lambda: app)
-    monkeypatch.setattr(ui, "resolve_binary", lambda binary: None)
+    monkeypatch.setattr(ui.llm, "resolve_binary", lambda cfg: None)
     at = AppTest.from_file(str(ROOT / "views/2_Buscar.py"), default_timeout=30).run()
     assert next(c for c in at.checkbox if c.label == "Indeed").disabled
     next(t for t in at.text_input if t.label == "Puesto o palabras clave").set_value("Soporte")
@@ -188,7 +187,7 @@ def test_search_page_offers_recovery_after_restart(make_app, monkeypatch):
 
     app.worker = SimpleNamespace(active=lambda: [], tasks={}, submit_resume=submit_resume, get=lambda task_id: None)
     monkeypatch.setattr(ui, "get_app", lambda: app)
-    monkeypatch.setattr(ui, "resolve_binary", lambda binary: None)
+    monkeypatch.setattr(ui.llm, "resolve_binary", lambda cfg: None)
     at = AppTest.from_file(str(ROOT / "views/2_Buscar.py"), default_timeout=30).run()
     next(b for b in at.button if b.label == "Volver a consultar resultados").click().run()
     assert not at.exception, at.exception
@@ -200,17 +199,18 @@ def test_direct_sources_default_to_compatible_and_allow_deselection(make_app, mo
     from lazarus.sources.public_sources import SOURCES
     app = make_app()
     monkeypatch.setattr(ui, "get_app", lambda: app)
-    monkeypatch.setattr(ui, "resolve_binary", lambda binary: None)
+    monkeypatch.setattr(ui.llm, "resolve_binary", lambda cfg: None)
     at = AppTest.from_file(str(ROOT / "views/2_Buscar.py"), default_timeout=30).run()
     for spec in SOURCES.values():
         assert next(c for c in at.checkbox if c.label == spec.label).value
     area = next(s for s in at.selectbox if s.label == "Área del trabajo")
     area.set_value("health").run()
-    frontend = next(c for c in at.checkbox if c.label == "Remote Frontend Jobs")
-    assert frontend.disabled and not frontend.value
+    tech_label = "We Work Remotely · Programación"
+    tech = next(c for c in at.checkbox if c.label == tech_label)
+    assert tech.disabled and not tech.value
     next(s for s in at.selectbox if s.label == "Área del trabajo").set_value("general").run()
-    frontend = next(c for c in at.checkbox if c.label == "Remote Frontend Jobs")
-    assert frontend.value and not frontend.disabled
-    frontend.set_value(False).run()
-    assert not next(c for c in at.checkbox if c.label == "Remote Frontend Jobs").value
+    tech = next(c for c in at.checkbox if c.label == tech_label)
+    assert tech.value and not tech.disabled
+    tech.set_value(False).run()
+    assert not next(c for c in at.checkbox if c.label == tech_label).value
     assert not at.exception, at.exception

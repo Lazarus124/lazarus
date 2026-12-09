@@ -1,9 +1,10 @@
 {
   "type": "object",
   "required": ["is_job_posting", "title", "company", "country", "city", "modality", "seniority",
-               "skills_required", "skills_nice", "years_min", "language", "salary", "posted_days_ago", "is_closed", "employment_type"],
+               "skills_required", "skills_nice", "years_min", "language", "salary", "posted_days_ago", "is_closed", "employment_type", "field"],
   "properties": {
     "is_job_posting": {"type": "boolean"},
+    "field": {"type": "string", "enum": ["technology", "administration", "sales", "industry", "health", "education", "other"]},
     "title": {"type": ["string", "null"]},
     "company": {"type": ["string", "null"]},
     "country": {"type": ["string", "null"]},

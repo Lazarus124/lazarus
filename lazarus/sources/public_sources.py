@@ -37,9 +37,6 @@ SOURCES = {
     "jobicy": PublicSource("Jobicy", "https://jobicy.com/api/jobs"),
     "wwr": PublicSource("We Work Remotely", "https://weworkremotely.com/remote-jobs.rss"),
     "wwr_programming": PublicSource("We Work Remotely · Programación", "https://weworkremotely.com/categories/remote-programming-jobs.rss", technology=True),
-    "frontend": PublicSource("Remote Frontend Jobs", "https://www.remotefrontendjobs.com/feed.xml", technology=True),
-    "backend": PublicSource("Remote Backend Jobs", "https://www.remotebackendjobs.com/feed.xml", technology=True),
-    "java": PublicSource("Remote Java Jobs", "https://www.remotejavajobs.com/feed.xml", technology=True),
 }
 GETONBRD_FEED = "https://www.getonbrd.com/jobs/feed.xml"
 LATAM = set(COUNTRY_EN) - {"US"}
@@ -334,7 +331,7 @@ class PublicSources:
                 if source == "getonbrd":
                     feed, _ = self._request(GETONBRD_FEED, {}, 1, run)
                     jobs = self._getonbrd(json.loads(payload), feed)
-                elif source.startswith("wwr") or source in {"frontend", "backend", "java"}:
+                elif source.startswith("wwr"):
                     jobs = self._rss_jobs(source, payload)
                 else:
                     jobs = self._json_jobs(source, json.loads(payload))

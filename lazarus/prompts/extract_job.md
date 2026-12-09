@@ -21,4 +21,14 @@ Niveles (seniority), según años de experiencia relevante:
 - senior: 5 a 8 años.
 - lead: más de 8 años o rol de liderazgo de equipo.
 
+field: el área real del puesto, según LO QUE HACE la persona, no solo la sigla del título:
+- technology: desarrollo de software, IT, soporte técnico, redes, cloud, DevOps, datos, ciberseguridad, QA.
+- administration: tareas administrativas, oficina, recepción, asistencia, operaciones administrativas. OJO: un "SOC" o "System Operations Center" de tareas administrativas/operativas NO es tecnología; un "SOC/Security Operations Center" de ciberseguridad SÍ es technology.
+- sales: ventas, comercial, atención al cliente, call center.
+- industry: industria, manufactura, logística, depósito, mantenimiento, producción.
+- health: salud, medicina, enfermería, cuidados.
+- education: educación, docencia, capacitación.
+- other: cualquier otra cosa que no encaje claramente arriba.
+Elige el área por el contenido de las tareas y requisitos, no por una palabra ambigua del título.
+
 Responde solo con el objeto JSON del schema.

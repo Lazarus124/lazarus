@@ -202,6 +202,38 @@ def test_claude_auth_error_is_not_retried(tmp_path):
     assert len(calls) == 1 and "Iniciar sesión en Claude" in str(ei.value)
 
 
+def test_local_time_helper():
+    from lazarus.ui import local_time
+    assert local_time("2026-12-08T03:00:00+00:00")   # convierte sin error
+    assert local_time(None) == ""
+    assert local_time("") == ""
+
+
+def test_claude_model_flag():
+    """El modelo configurado se pasa como --model; vacío = sin flag (default de la CLI)."""
+    from lazarus.claude_client import load_schema
+    schema = load_schema("cv_profile")
+    assert ClaudeClient("claude", 5, 0, model="sonnet").command(schema)[-2:] == ["--model", "sonnet"]
+    assert "--model" not in ClaudeClient("claude", 5, 0).command(schema)
+    # La fábrica toma el modelo de config
+    from lazarus import llm
+    c = llm.make_client({"claude": {"binary": "claude", "model": "opus"}, "llm": {"provider": "claude"}})
+    assert c.model == "opus"
+
+
+def test_claude_analysis_model_routing():
+    """El análisis masivo (extract_job) usa el modelo económico; el resto, el principal."""
+    from lazarus.claude_client import load_schema
+    c = ClaudeClient("claude", 5, 0, model="sonnet", analysis_model="haiku")
+    assert c.model_for("extract_job") == "haiku"
+    assert c.model_for("cover_letter") == "sonnet"
+    assert c.command(load_schema("extract_job"), "extract_job")[-2:] == ["--model", "haiku"]
+    assert c.command(load_schema("cover_letter"), "cover_letter")[-2:] == ["--model", "sonnet"]
+    # Sin analysis_model, todo usa el principal.
+    c2 = ClaudeClient("claude", 5, 0, model="sonnet")
+    assert c2.model_for("extract_job") == "sonnet"
+
+
 def test_claude_runs_in_fixed_workdir_without_cleanup(tmp_path):
     """La carpeta de trabajo es fija: no hay borrado que falle en Windows (WinError 32)."""
     from lazarus.claude_client import workdir

@@ -1,6 +1,6 @@
 import streamlit as st
 
-from lazarus.ui import LEVEL_LABELS, SENIORITY, actions, chips, page, run_note, section, show_error, stats
+from lazarus.ui import LEVEL_LABELS, SENIORITY, actions, chips, local_time, page, run_note, section, show_error, stats
 
 app = page("Mi CV", "Lazarus lee tu CV para encontrar posiciones a tu medida. Tu CV solo se comparte con el asistente de IA.")
 
@@ -63,6 +63,22 @@ with st.container(border=True):
     c1.markdown(chips(p.get("languages"), "gray"))
     c2.markdown("**Puestos**")
     c2.markdown(chips(p.get("roles"), "gray"))
+
+if added := st.session_state.pop("gh_added", None):
+    st.success("Agregué estas skills desde GitHub: " + ", ".join(added) if added else "GitHub: sin skills nuevas.")
+with st.expander("Completar skills desde GitHub", icon=":material/code:"):
+    st.caption("Lee tus repos públicos y suma los lenguajes y temas como habilidades a tu perfil. "
+               "Útil para perfiles técnicos: refleja lo que realmente usás en el código.")
+    gh = st.text_input("Usuario de GitHub", placeholder="tu-usuario", key="gh_user")
+    if st.button("Importar de GitHub", icon=":material/download:", disabled=not gh.strip()):
+        with st.spinner("Leyendo GitHub…"):
+            try:
+                res = app.import_github_skills(gh.strip())
+                st.session_state["gh_added"] = res["added"]
+                st.rerun()
+            except Exception as exc:  # noqa: BLE001
+                show_error(exc, "No se pudo importar de GitHub")
+
 with st.expander("Corregir mi perfil", icon=":material/edit:"):
     st.caption("Guarda los cambios de tu perfil y recalcula la afinidad cuando lo necesites. "
                "Estos cambios no modifican el PDF o Word que subiste.")
@@ -109,14 +125,24 @@ with st.expander("Texto que Lazarus leyó de tu CV", icon=":material/article:"):
         st.text(cv["text"])
 
 # ---------------------------------------------------------------- versiones
-if len(cvs) > 1:
-    section("Versiones de tu CV", "history")
-    for c in cvs:
-        with st.container(border=True):
-            a, b = st.columns([4, 1], vertical_alignment="center")
-            a.markdown(f"**{c['filename']}**  \n:gray[Subido el {c['created_at'][:10]} a las {c['created_at'][11:16]}]")
+section("Mis CVs", "history", "Guardá varios CVs base (por rol o por idioma) y cambiá el que Lazarus usa. "
+        "El CV en uso es el que define la afinidad de las vacantes.")
+for c in cvs:
+    with st.container(border=True):
+        a, b = st.columns([4, 2], vertical_alignment="center")
+        a.markdown(f"**{c['filename']}**  \n:gray[Subido el {local_time(c['created_at'], '%d/%m/%Y %H:%M')}]")
+        with b, actions("right"):
             if c["active"]:
-                b.markdown(":orange-badge[:material/check: En uso]")
-            elif b.button("Usar esta", key=f"use_{c['id']}", use_container_width=True):
+                st.markdown(":orange-badge[:material/check: En uso]")
+            elif st.button("Usar", key=f"use_{c['id']}", icon=":material/check:"):
                 app.activate_cv(c["id"])
                 st.rerun()
+            with st.popover("", icon=":material/more_vert:"):
+                new_name = st.text_input("Nombre", c["filename"], key=f"rn_{c['id']}")
+                if st.button("Renombrar", key=f"rnb_{c['id']}"):
+                    app.rename_cv(c["id"], new_name)
+                    st.rerun()
+                if len(cvs) > 1 and st.button("Borrar este CV", key=f"del_{c['id']}", icon=":material/delete:"):
+                    app.delete_cv(c["id"])
+                    st.rerun()
+uploader("manage")

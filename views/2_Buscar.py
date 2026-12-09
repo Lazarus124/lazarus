@@ -4,7 +4,7 @@ import streamlit as st
 from lazarus.services import BD_SOURCES, COUNTRY_NAMES, SOURCE_LABELS, WEB
 from lazarus.sources.public_sources import SOURCES as PUBLIC_SOURCES
 from lazarus.search_filters import PORTAL_KINDS, SECTORS
-from lazarus.ui import FRESHNESS, LEVEL_LABELS, actions, page, section
+from lazarus.ui import FRESHNESS, LEVEL_LABELS, actions, local_time, page, section
 
 app = page("Buscar empleo", "Elige qué buscas y dónde. La búsqueda sigue en segundo plano aunque cambies de página.")
 COUNTRIES = {"": "Cualquiera", **COUNTRY_NAMES}
@@ -31,6 +31,11 @@ section("Qué buscas", "manage_search")
 box = st.container(border=True)
 with box:
     keyword = st.text_input("Puesto o palabras clave", placeholder="Ejemplo: soporte cloud junior")
+exp_a, exp_b = box.columns(2)
+expand_titles = exp_a.checkbox("Incluir puestos similares", value=True,
+    help="Busca también títulos equivalentes. Ej.: «SOC» incluye «security analyst» y «analista de seguridad».")
+expand_ai = exp_b.checkbox("Sugerir más puestos con IA", value=False,
+    help="El asistente de IA propone títulos relacionados. Usa una llamada extra al asistente (consume algo del plan).")
 c1, c2 = box.columns(2)
 location = c1.text_input("Ciudad o región", placeholder="Ejemplo: Buenos Aires, Guadalajara o Bogotá")
 country = c2.selectbox("País", list(COUNTRIES), format_func=COUNTRIES.get)
@@ -61,6 +66,10 @@ work = box.pills("Modalidad y jornada", list(WORK_OPTS), selection_mode="multi",
                      "por ejemplo, Remoto + Part time = remotos de medio tiempo.") or []
 modalities = [w for w in work if w != "part_time"]
 part_time = "part_time" in work
+LANGS = {"es": "Español", "en": "Inglés", "pt": "Portugués"}
+languages = box.multiselect("Idioma de la vacante", list(LANGS), format_func=LANGS.get, placeholder="Cualquiera",
+                            help="Filtra por el idioma en que está escrita la publicación. Vacío = cualquiera. "
+                                 "Las de idioma no detectado se muestran igual.")
 if modalities != ["remote"]:
     box.caption("Indica una ciudad o zona: esta búsqueda incluye trabajo presencial o híbrido. "
                 "Solo se mostrarán las ofertas cuya ubicación coincida, además de las remotas si las incluyes. "
@@ -177,11 +186,75 @@ direct_count = sum(s in PUBLIC_SOURCES for s in chosen)
 if direct_count:
     st.caption(f"Los portales conectados pueden agregar hasta {public_limit * direct_count} vacantes para revisar con Claude. "
                "Algunos feeds solo incluyen publicaciones recientes. Las respuestas se reutilizan durante 1 a 6 horas.")
+# Parámetros de la búsqueda actual (sin 'force'): sirven para buscar y para guardar la plantilla.
+current_params = dict(
+    keyword=keyword, location=location, country=country, sources=chosen,
+    all_portals=all_portals, max_pages=max_pages, level=level,
+    freshness=freshness, modalities=modalities, part_time=part_time, zones=zones,
+    include_location_in_query=include_location, strict_location=True, sector=sector,
+    include_agencies=include_agencies, include_government=include_government,
+    prefer_specialists=prefer_specialists, public_limit=public_limit,
+    expand_titles=expand_titles, expand_ai=expand_ai, languages=languages)
+
 force = st.checkbox("Buscar de nuevo aunque hice esta misma búsqueda hace poco", value=False)
 row = actions()
 go = row.button("Buscar", type="primary", icon=":material/search:")
 if parts:
     row.caption("Esta búsqueda usa " + " y ".join(parts) + ".")
+
+with st.expander("Guardar esta búsqueda como plantilla", icon=":material/bookmark_add:"):
+    pa, pb = st.columns([4, 1], vertical_alignment="bottom")
+    preset_name = pa.text_input("Nombre de la plantilla", placeholder="Ej.: SOC remoto LATAM",
+                                help="Guarda estos filtros para relanzar la búsqueda más adelante sin rearmarla.")
+    if pb.button("Guardar", use_container_width=True, icon=":material/save:"):
+        if not keyword.strip() or not chosen:
+            st.warning("Completá el puesto y al menos una fuente antes de guardar la plantilla.")
+        else:
+            try:
+                app.save_preset(preset_name, current_params)
+                st.success(f"Plantilla «{preset_name.strip()}» guardada.")
+            except ValueError as exc:
+                st.warning(str(exc))
+
+presets = app.list_presets()
+if presets:
+    with st.expander(f"Plantillas guardadas ({len(presets)})", icon=":material/bookmarks:"):
+        st.caption("Activá «Monitorear» para revisar esa búsqueda cada tanto desde «Búsquedas monitoreadas».")
+        for name, p in presets.items():
+            c1, c2, c3, c4 = st.columns([4, 1.4, 1, 1], vertical_alignment="center")
+            c1.markdown(f"**{name}** — {p.get('keyword', '')} · {p.get('location') or ''} "
+                        f"{COUNTRIES.get(p.get('country') or '', '')} · {len(p.get('sources', []))} fuentes")
+            monitored_now = app.is_monitored(name)
+            if c2.toggle("Monitorear", value=monitored_now, key=f"mon_tgl_{name}") != monitored_now:
+                app.set_monitored(name, not monitored_now)
+                st.rerun()
+            if c3.button("Buscar", key=f"preset_go_{name}", type="primary", icon=":material/search:",
+                         use_container_width=True):
+                st.session_state["search_task"] = app.worker.submit_search(**{**p, "force": False})
+                st.rerun()
+            if c4.button("Borrar", key=f"preset_del_{name}", icon=":material/delete:", use_container_width=True):
+                app.delete_preset(name)
+                st.rerun()
+
+monitored = app.monitored_presets()
+if monitored:
+    section("Búsquedas monitoreadas", "notifications_active",
+            "Las que marcaste para revisar cada tanto. «Revisar ahora» relanza la búsqueda (reutilizando resultados "
+            "recientes) y marca la fecha de revisión.")
+    for m in monitored:
+        p = m["params"]
+        with st.container(border=True):
+            c1, c2 = st.columns([4, 1.2], vertical_alignment="center")
+            c1.markdown(f"**{m['name']}** — {p.get('keyword', '')} · {p.get('location') or ''} "
+                        f"{COUNTRIES.get(p.get('country') or '', '')}")
+            last = local_time(m["last_checked"]) if m.get("last_checked") else None
+            c1.caption(f"Última revisión: {last}" if last else "Sin revisar todavía")
+            busy = any(t.kind in ("search", "resume") for t in app.worker.active())
+            if c2.button("Revisar ahora", key=f"mon_go_{m['name']}", type="primary", icon=":material/refresh:",
+                         use_container_width=True, disabled=busy):
+                st.session_state["search_task"] = app.worker.submit_search(**{**p, "force": False})
+                app.mark_monitor_checked(m["name"])
+                st.rerun()
 
 if go:
     if not keyword.strip() or not chosen:
@@ -196,13 +269,27 @@ if go:
     if WEB in chosen and not selected:
         st.warning("No hay portales de la región con esos filtros. Activa alguno o quita esa fuente.")
         st.stop()
-    st.session_state["search_task"] = app.worker.submit_search(
-        keyword=keyword, location=location, country=country, sources=chosen, force=force,
-        all_portals=all_portals, max_pages=max_pages, level=level,
-        freshness=freshness, modalities=modalities, part_time=part_time, zones=zones,
-        include_location_in_query=include_location, strict_location=True, sector=sector,
-        include_agencies=include_agencies, include_government=include_government,
-        prefer_specialists=prefer_specialists, public_limit=public_limit)
+    if force:
+        # Repetir una búsqueda reciente vuelve a consumir plan y a analizar: pedir confirmación.
+        st.session_state["retry_pending"] = {**current_params, "force": True}
+        st.rerun()
+    else:
+        st.session_state["search_task"] = app.worker.submit_search(**current_params, force=False)
+
+if st.session_state.get("retry_pending"):
+    kw = st.session_state["retry_pending"]
+    with st.container(border=True):
+        st.warning("Vas a **repetir una búsqueda** marcando «Buscar de nuevo». Esto vuelve a consumir plan "
+                   "(Bright Data / Firecrawl) y a analizar vacantes con el asistente de IA. "
+                   "Sin marcar esa opción, Lazarus reutiliza los resultados recientes sin gastar de más.",
+                   icon=":material/warning:")
+        cc = actions()
+        if cc.button("Sí, buscar de nuevo", type="primary", icon=":material/refresh:"):
+            st.session_state["search_task"] = app.worker.submit_search(**st.session_state.pop("retry_pending"))
+            st.rerun()
+        if cc.button("Cancelar", icon=":material/close:"):
+            st.session_state.pop("retry_pending", None)
+            st.rerun()
 
 
 @st.fragment(run_every=2)
@@ -223,8 +310,8 @@ def search_progress(task_id: str) -> None:
         elif t.status == "error":
             st.error(f"{t.stage}: {t.error}" + (f"\n\nCódigo de referencia: `{t.run_id[:8]}`" if t.run_id else ""))
             if t.auth_error:
-                st.session_state["claude_auth"] = {"supported": True, "logged_in": False, "email": None}
-                st.page_link("views/0_Inicio.py", label="Iniciar sesión en Claude", icon=":material/key:")
+                st.session_state["llm_auth"] = {"supported": True, "logged_in": False, "email": None}
+                st.page_link("views/0_Inicio.py", label="Iniciar sesión en el asistente", icon=":material/key:")
         elif any(r["status"] == "pending" for r in t.results.values()):
             st.info("Ya puedes ver las vacantes encontradas. Algunas fuentes siguen preparando resultados.")
         elif any(r["status"] == "error" for r in t.results.values()):
@@ -233,6 +320,9 @@ def search_progress(task_id: str) -> None:
             st.success("Búsqueda terminada.")
         if t.summary.get("reused"):
             st.write("Uso los resultados de la misma búsqueda que hiciste hace poco.")
+        terms = t.summary.get("terms") or []
+        if len(terms) > 1:
+            st.caption("También se buscaron puestos similares: " + ", ".join(f"«{x}»" for x in terms[1:]) + ".")
         for s, r in t.results.items():
             if r["status"] == "ok":
                 msg = f"{SOURCE_LABELS[s]}: {r['found']} ofertas ({r['new']} nuevas)."
@@ -253,10 +343,23 @@ def search_progress(task_id: str) -> None:
                 st.markdown(f":red[:material/cancel:] {SOURCE_LABELS[s]}: no se pudo buscar ({r['message']})")
         a = t.summary.get("analysis")
         if a:
+            extra = f", {a['skipped']} omitidas" if a.get("skipped") else ""
             st.write(f"Revisión: {a['ok']} ofertas útiles, {a['not_job']} páginas que no eran ofertas, "
-                     f"{a['duplicates']} repetidas, {a['failed']} que no se pudieron revisar.")
+                     f"{a['duplicates']} repetidas, {a['failed']} que no se pudieron revisar{extra}.")
         if not t.active and t.search_id:
             st.session_state["search_id"] = t.search_id
+            sk = app.skipped_count(t.search_id)
+            if sk:
+                st.caption(f"{sk} vacantes quedaron fuera del análisis (sin coincidencia de skills con tu CV, "
+                           "o por el tope de vacantes por búsqueda). No se pierden: puedes analizarlas igual.")
+                skey = f"analyze_skipped_{t.search_id}"
+                stask = app.worker.latest_for_key(skey)
+                if stask and stask.active:
+                    st.info("Analizando las omitidas en segundo plano…", icon=":material/hourglass_top:")
+                elif st.button(f"Analizar también las {sk} omitidas", key=f"btn_skip_{t.id}",
+                               icon=":material/playlist_add_check:"):
+                    app.worker.submit_call("Analizando omitidas", skey, app.analyze_skipped, t.search_id)
+                    st.rerun()
             row = actions()
             if row.button("Ver las vacantes recomendadas", type="primary", icon=":material/arrow_forward:", key=f"go_{t.id}"):
                 st.switch_page("views/3_Vacantes.py")

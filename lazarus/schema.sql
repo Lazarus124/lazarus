@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS job (
     posted_at TEXT,
     fetched_at TEXT NOT NULL,
     duplicate_of INTEGER REFERENCES job(id),
-    analysis_status TEXT NOT NULL DEFAULT 'pending',  -- pending | ok | not_job | failed
+    analysis_status TEXT NOT NULL DEFAULT 'pending',  -- pending | ok | not_job | failed | skipped
     closed INTEGER NOT NULL DEFAULT 0,                -- 1 = la posición ya no recibe postulaciones
     closed_checked_at TEXT,
     raw_json TEXT
@@ -76,6 +76,7 @@ CREATE TABLE IF NOT EXISTS job_analysis (
     salary_period TEXT,
     posted_on TEXT,             -- fecha de publicación (AAAA-MM-DD) si se conoce
     employment_type TEXT,       -- full_time | part_time | contract | internship | unknown
+    field TEXT,                 -- área real: technology | administration | sales | industry | health | education | other
     created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS match (

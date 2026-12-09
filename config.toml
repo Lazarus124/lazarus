@@ -1,10 +1,36 @@
+[llm]
+# Asistente de IA activo: "claude" (CLI claude -p, suscripción de Claude Code),
+# "codex" (CLI codex exec, suscripción de ChatGPT Plus/Pro) u "ollama" (modelos locales).
+provider = "claude"
+
+[ollama]
+# Modelos locales vía Ollama (https://ollama.com). Sin suscripción ni costo de API.
+host = "http://localhost:11434"
+model = "llama3.1"         # modelo a usar (tiene que estar descargado: 'ollama pull <modelo>')
+analysis_model = ""        # modelo económico para analizar vacantes. Vacío = usa 'model'
+timeout_s = 180
+long_timeout_s = 600
+retries = 1
+
 [claude]
 binary = "claude"
+model = "sonnet"       # modelo de Claude Code: sonnet (recomendado), opus, haiku, o un id específico. Vacío = default de la CLI
+analysis_model = "haiku"  # modelo económico para analizar cada vacante (alto volumen). Vacío = usa 'model'
 timeout_s = 120
 long_timeout_s = 360   # plan de entrevistas, CV a medida, investigación de empresa, cartas
 retries = 1
 concurrency = 3
 explain_top_n = 10
+
+[codex]
+# CLI de OpenAI Codex, autenticada con la suscripción de ChatGPT (sin costo de API aparte).
+binary = "codex"
+timeout_s = 120
+long_timeout_s = 360
+retries = 1
+model = ""          # vacío = modelo por defecto de la cuenta; o fijar uno, p. ej. "gpt-5.2-codex"
+analysis_model = ""  # modelo económico para analizar vacantes. Vacío = usa 'model'
+prompt_via = "stdin"  # cómo se envía el prompt: "stdin" (recomendado) o "arg"
 
 [brightdata]
 limit_per_source = 25
@@ -46,6 +72,9 @@ cache_days = 7
 
 [search]
 reuse_hours = 24
+max_query_terms = 3   # máximo de términos (original + puestos relacionados) por búsqueda
+max_analyze = 60      # tope de vacantes que la IA analiza por búsqueda (0 = sin tope). El resto queda "omitido" y re-analizable
+prefilter = true      # descarta del análisis las vacantes sin ninguna coincidencia de skills con el CV
 
 [usage]
 firecrawl_monthly = 1000

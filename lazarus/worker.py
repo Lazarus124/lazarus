@@ -11,7 +11,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 
-from .claude_client import ClaudeAuthError
+from .llm import LLMAuthError
 from .services import Lazarus, run_id_of
 
 
@@ -135,8 +135,8 @@ class Worker:
                 task.status = "error"
                 task.error = str(exc)
                 task.run_id = run_id_of(exc)
-                task.auth_error = isinstance(exc, ClaudeAuthError) or isinstance(exc.__cause__, ClaudeAuthError)
-                task.stage = "La sesión de Claude venció" if task.auth_error else "Se detuvo por un error"
+                task.auth_error = isinstance(exc, LLMAuthError) or isinstance(exc.__cause__, LLMAuthError)
+                task.stage = "La sesión del asistente venció" if task.auth_error else "Se detuvo por un error"
             finally:
                 task.finished = time.time()
 
@@ -147,6 +147,7 @@ class Worker:
         task.search_id = res["search_id"]
         task.results = res["results"]
         task.summary["reused"] = res["reused"]
+        task.summary["terms"] = res.get("terms") or []
         task.run_id = res["run_id"]
         self._run_analysis(task, res["search_id"])
 
