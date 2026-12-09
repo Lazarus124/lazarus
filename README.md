@@ -63,6 +63,44 @@ Decisiones principales:
 - **El CV solo sale hacia el asistente de IA elegido** (Claude, Codex u Ollama; con Ollama no sale del equipo). Bright Data, Firecrawl y los portales directos solo reciben rol, ubicación y dominios.
 - **Datos fuera del repositorio** (`~/.lazarus`): base SQLite, logs y claves cifradas.
 
+## Funcionalidades por sección
+
+Qué hace la app y dónde (complementa el diagrama de arquitectura: aquel muestra el flujo de datos, este las capacidades).
+
+```mermaid
+flowchart TB
+  subgraph CV["Mi CV"]
+    A1["Biblioteca de CVs"]
+    A2["Importar skills desde GitHub"]
+  end
+  subgraph BUS["Buscar"]
+    B1["Plantillas de búsqueda"]
+    B2["Búsquedas monitoreadas"]
+    B3["Filtros: idioma y área"]
+    B4["Puestos similares"]
+  end
+  subgraph VAC["Vacantes"]
+    C1["Afinidad y razones"]
+    C2["Ocultar vacantes"]
+    C3["CV a medida"]
+  end
+  subgraph PREP["Preparar"]
+    D1["Carta de presentación"]
+    D2["Simulacro de entrevista (texto)"]
+    D3["Guía de salario"]
+    D4["Tutor"]
+  end
+  subgraph ANA["Analizar"]
+    E1["Chequeo ATS"]
+    E2["Mercado y sueldos"]
+  end
+  subgraph IA["Asistente de IA"]
+    F1["Claude · claude -p"]
+    F2["ChatGPT · codex exec"]
+    F3["Ollama · HTTP local"]
+  end
+```
+
 ### Cambios de la versión 0.14.0
 
 - **Setup del asistente de IA como asistente de primera ejecución (wizard), dentro de la app.** El instalador vuelve a ser **silencioso** (ya no corta la barra de progreso con diálogos). Al abrir Lazarus por primera vez, si el asistente no está conectado, la pantalla de inicio te muestra el **estado de Claude / Codex / Ollama**, te deja **elegir** cuál usar y te guía para **instalarlo y conectarlo** ahí mismo. Como corre con tu usuario, el CLI queda en tu PATH (sin permisos de administrador) y cierra SEC-011.
