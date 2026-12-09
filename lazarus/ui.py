@@ -297,13 +297,28 @@ def work_status(app: Lazarus) -> None:
             st.session_state["llm_auth"] = {"supported": True, "logged_in": False, "email": None}
 
 
+@st.fragment(run_every=1.2)
+def _busy_indicator(app: Lazarus, key: str, busy_text: str) -> None:
+    """Indicador en vivo mientras una tarea corre: spinner animado + tiempo transcurrido. Se refresca
+    solo cada ~1s; cuando la tarea termina, refresca la página para mostrar el resultado."""
+    t = app.worker.latest_for_key(key)
+    if not t or not t.active:
+        st.rerun(scope="app")
+        return
+    elapsed = int(time.time() - t.created)
+    mins, secs = divmod(elapsed, 60)
+    tiempo = f"{mins}m {secs:02d}s" if mins else f"{secs}s"
+    with st.status(f"{busy_text}… · trabajando hace {tiempo}", state="running"):
+        st.caption("Podés seguir usando Lazarus; esto se actualiza solo al terminar.")
+
+
 def task_box(app: Lazarus, key: str, busy_text: str) -> str | None:
     """Muestra el estado de una tarea en segundo plano. Devuelve "busy", "error", "done" o None."""
     t = app.worker.latest_for_key(key)
     if not t:
         return None
     if t.active:
-        st.info(f"{busy_text}... Puedes seguir usando Lazarus.", icon=":material/hourglass_top:")
+        _busy_indicator(app, key, busy_text)
         return "busy"
     if t.status == "error":
         st.error(f"No se pudo completar: {t.error}" + (f" (código de referencia {t.run_id[:8]})" if t.run_id else ""))

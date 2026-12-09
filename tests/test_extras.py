@@ -39,6 +39,26 @@ def test_tailor_cv_and_docx(make_app):
     assert "María Ejemplo López" in text and "Resolví incidentes en AWS." in text
 
 
+def test_cv_extras_se_incorporan_al_tailor(make_app):
+    app, _, _, ranking = _ready(make_app)
+    jid = ranking[0]["job_id"]
+    # El item vacío se descarta; el válido se conserva.
+    app.set_cv_extras(jid, [{"item": "Kubernetes", "detail": "en un proyecto personal"},
+                            {"item": "   ", "detail": "x"}])
+    assert app.get_cv_extras(jid) == [{"item": "Kubernetes", "detail": "en un proyecto personal"}]
+    seen = {}
+    orig = app.claude.run
+
+    def spy(task, data, run):
+        seen["data"] = data
+        return orig(task, data, run)
+
+    app.claude.run = spy
+    app.tailor_cv(jid)
+    assert "<experiencia_confirmada>" in seen["data"]
+    assert "Kubernetes: en un proyecto personal" in seen["data"]
+
+
 def test_add_job_from_url_web_and_linkedin(make_app):
     app, fc, bd, _ = _ready(make_app, [("https://occ.com.mx/empleo/123", "DevOps", "DevOps en Beta. AWS, Linux.")])
     jid = app.add_job_from_url("occ.com.mx/empleo/123")

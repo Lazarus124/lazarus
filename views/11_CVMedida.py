@@ -108,3 +108,31 @@ if state != "busy":
     if st.button("Volver a chequear ATS" if ats else "Chequear ATS", icon=":material/fact_check:"):
         app.worker.submit_call("Chequeando ATS", f"ats:{job_id}", app.ats_check, job_id)
         st.rerun()
+
+# ------------------------------- aplicar lo que SÍ tenés (de las keywords que faltan) al CV a medida
+tailor_busy = (app.worker.latest_for_key(f"cvm_tailor:{job_id}") or None) and \
+    app.worker.latest_for_key(f"cvm_tailor:{job_id}").active
+if ats and ats.get("missing_keywords") and not tailor_busy:
+    section("¿Tenés algo de esto? Sumalo a tu CV", "playlist_add_check",
+            "Marcá solo lo que realmente tengas. Lazarus lo incorpora con tus palabras al CV a medida; "
+            "no inventa experiencia ni datos que no aportes.")
+    previos = {e["item"]: e for e in app.get_cv_extras(job_id)}
+    with st.form(f"apply_ats_{job_id}"):
+        elegidos = []
+        for kw in ats["missing_keywords"]:
+            c1, c2 = st.columns([1, 2], vertical_alignment="center")
+            tengo = c1.checkbox(kw, value=kw in previos, key=f"have_{job_id}_{kw}")
+            detalle = c2.text_input(f"detalle {kw}", value=previos.get(kw, {}).get("detail", ""),
+                                    key=f"det_{job_id}_{kw}", label_visibility="collapsed",
+                                    placeholder=f"¿Dónde o cuándo usaste {kw}? (opcional)")
+            if tengo:
+                elegidos.append({"item": kw, "detail": detalle.strip()})
+        if st.form_submit_button("Aplicar y regenerar el CV", type="primary", icon=":material/check:"):
+            app.set_cv_extras(job_id, elegidos)
+            app.set_setting(f"ats_check.{job_id}", "")  # el puntaje anterior quedó viejo
+            app.worker.submit_call("Regenerando tu CV con lo que confirmaste", f"cvm_tailor:{job_id}",
+                                   app.tailor_cv, job_id)
+            st.rerun()
+    if app.get_cv_extras(job_id):
+        st.caption("Ya incorporaste experiencia confirmada. Después de regenerar, volvé a chequear el ATS "
+                   "para ver el nuevo puntaje.")

@@ -1307,8 +1307,23 @@ class Lazarus:
                           " ORDER BY id DESC LIMIT 1", (cv["id"], job_id))
         return {**json.loads(row["result_json"]), "created_at": row["created_at"]} if row else None
 
+    def get_cv_extras(self, job_id: int) -> list[dict]:
+        """Experiencia que el usuario confirmó tener (a partir de las sugerencias del ATS)."""
+        raw = self.get_setting(f"cvm_extra.{job_id}")
+        try:
+            return json.loads(raw) if raw else []
+        except json.JSONDecodeError:
+            return []
+
+    def set_cv_extras(self, job_id: int, items: list[dict]) -> None:
+        """Guarda la experiencia confirmada por el usuario para esta posición. Cada item: {item, detail}."""
+        clean = [{"item": str(i.get("item", "")).strip(), "detail": str(i.get("detail", "")).strip()}
+                 for i in (items or []) if str(i.get("item", "")).strip()]
+        self.set_setting(f"cvm_extra.{job_id}", json.dumps(clean, ensure_ascii=False))
+
     def tailor_cv(self, job_id: int) -> dict:
-        """CV adaptado a la posición, solo con hechos del CV original."""
+        """CV adaptado a la posición, solo con hechos del CV original (más la experiencia que el
+        usuario haya confirmado explícitamente en 'experiencia confirmada')."""
         cv = self.active_cv()
         job = self.job_detail(job_id)
         with self.log.run("tailor_cv", {"job_id": job_id}) as run:
@@ -1319,6 +1334,10 @@ class Lazarus:
             analisis = {"coinciden": bd.get("skills_matched", []), "faltan": bd.get("skills_missing_required", [])}
             data = (f"<cv>\n{cv['text']}\n</cv>\n{self._position_block(job)}\n"
                     f"<analisis>\n{json.dumps(analisis, ensure_ascii=False)}\n</analisis>")
+            extras = self.get_cv_extras(job_id)
+            if extras:
+                lineas = "\n".join(f"- {e['item']}" + (f": {e['detail']}" if e.get("detail") else "") for e in extras)
+                data += f"\n<experiencia_confirmada>\n{lineas}\n</experiencia_confirmada>"
             result = self.claude.run("tailor_cv", data, run)
             self.db.execute("INSERT INTO tailored_cv (cv_id, job_id, result_json, created_at) VALUES (?,?,?,?)",
                             (cv["id"], job_id, json.dumps(result, ensure_ascii=False), now()))

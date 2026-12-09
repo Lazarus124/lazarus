@@ -76,6 +76,11 @@ Qué hace la app y dónde (complementa el diagrama de arquitectura: aquel muestr
 | **Analizar** | Chequeo ATS · Mercado y sueldos |
 | **Asistente de IA** | Claude (`claude -p`) · ChatGPT/Codex (`codex exec`) · Ollama (HTTP local) |
 
+### Cambios de la versión 0.16.0
+
+- **Aplicar las sugerencias del ATS al CV, con tu confirmación.** En CV a medida, debajo del chequeo ATS, Lazarus lista las keywords que faltan y te pregunta cuáles **realmente tenés** (con un detalle opcional). Al aplicar, regenera el CV a medida incorporándolas con tus palabras —sin inventar experiencia— y podés volver a chequear el ATS para ver el nuevo puntaje.
+- **Indicador de progreso en vivo.** Las tareas en segundo plano (analizar la postulación, generar el CV a medida, chequeo ATS, búsquedas, etc.) ahora muestran un spinner animado con el tiempo transcurrido, y la pantalla se actualiza sola al terminar. Antes el aviso era estático y desconcertaba.
+
 ### Cambios de la versión 0.15.0
 
 - **Seguridad (ver FINDINGS.md):** SEC-007 — las URL de vacantes se limitan a http/https (se descartan esquemas como `javascript:`/`data:`); SEC-005 — el workflow de CI fija las actions por SHA, usa token de solo lectura y no persiste credenciales; SEC-006 (parcial) — el build verifica el SHA-256 del runtime embebido y las dependencias tienen topes de versión.
