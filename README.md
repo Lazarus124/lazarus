@@ -67,39 +67,14 @@ Decisiones principales:
 
 Qué hace la app y dónde (complementa el diagrama de arquitectura: aquel muestra el flujo de datos, este las capacidades).
 
-```mermaid
-flowchart TB
-  subgraph CV["Mi CV"]
-    A1["Biblioteca de CVs"]
-    A2["Importar skills desde GitHub"]
-  end
-  subgraph BUS["Buscar"]
-    B1["Plantillas de búsqueda"]
-    B2["Búsquedas monitoreadas"]
-    B3["Filtros: idioma y área"]
-    B4["Puestos similares"]
-  end
-  subgraph VAC["Vacantes"]
-    C1["Afinidad y razones"]
-    C2["Ocultar vacantes"]
-    C3["CV a medida"]
-  end
-  subgraph PREP["Preparar"]
-    D1["Carta de presentación"]
-    D2["Simulacro de entrevista (texto)"]
-    D3["Guía de salario"]
-    D4["Tutor"]
-  end
-  subgraph ANA["Analizar"]
-    E1["Chequeo ATS"]
-    E2["Mercado y sueldos"]
-  end
-  subgraph IA["Asistente de IA"]
-    F1["Claude · claude -p"]
-    F2["ChatGPT · codex exec"]
-    F3["Ollama · HTTP local"]
-  end
-```
+| Sección | Funcionalidades |
+|---|---|
+| **Mi CV** | Biblioteca de CVs · Importar skills desde GitHub |
+| **Buscar** | Plantillas de búsqueda · Búsquedas monitoreadas · Filtros por idioma y área · Puestos similares |
+| **Vacantes** | Afinidad y razones · Ocultar vacantes · CV a medida |
+| **Preparar** | Carta de presentación · Simulacro de entrevista (texto) · Guía de salario · Tutor |
+| **Analizar** | Chequeo ATS · Mercado y sueldos |
+| **Asistente de IA** | Claude (`claude -p`) · ChatGPT/Codex (`codex exec`) · Ollama (HTTP local) |
 
 ### Cambios de la versión 0.14.0
 
