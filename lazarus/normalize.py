@@ -55,11 +55,17 @@ SKILL_ALIASES = {
 
 
 def canonical_url(url: str) -> str:
+    """Normaliza la URL de una vacante. SEC-007: solo acepta http/https; cualquier otro esquema
+    (javascript:, data:, mailto:, ftp:…) devuelve "" para que no llegue a un enlace clickeable.
+    Los feeds de empleo legítimos siempre usan http(s)."""
     parts = urlsplit(url.strip())
+    scheme = (parts.scheme or "https").lower()
+    if scheme not in ("http", "https"):
+        return ""
     query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=False)
              if not k.lower().startswith("utm_") and k.lower() not in TRACKING_PARAMS]
     path = parts.path.rstrip("/") or "/"
-    return urlunsplit((parts.scheme.lower() or "https", parts.netloc.lower(), path, urlencode(query), ""))
+    return urlunsplit((scheme, parts.netloc.lower(), path, urlencode(query), ""))
 
 
 def host_of(url: str) -> str:

@@ -112,3 +112,18 @@ def test_apply_settings_aplica_ollama(make_app):
     app.set_setting("llm.provider", "ollama")
     app.apply_settings()
     assert app.cfg["llm"]["provider"] == "ollama"
+
+
+# -------------------------------------------- SEC-007: esquema de URL restringido a http/https
+def test_canonical_url_descarta_esquemas_peligrosos():
+    from lazarus import normalize
+    assert normalize.canonical_url("javascript:alert(1)") == ""
+    assert normalize.canonical_url("data:text/html,<script>") == ""
+    assert normalize.canonical_url("mailto:a@b.com") == ""
+    assert normalize.canonical_url("ftp://host/x") == ""
+
+
+def test_canonical_url_conserva_http_https():
+    from lazarus import normalize
+    assert normalize.canonical_url("https://x.com/a/") == "https://x.com/a"
+    assert normalize.canonical_url("http://x.com/b") == "http://x.com/b"

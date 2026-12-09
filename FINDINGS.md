@@ -1,12 +1,14 @@
 # Hallazgos de seguridad: Lazarus
 
-Última corrida R5 · app 0.14.0 (build local) · 2026-12-08 · Gate: PENDIENTE DE VERIFICACIÓN · Cobertura: Full (con brechas)
+Última corrida R6 · app 0.15.0 (build local) · 2026-12-08 · Gate: PENDIENTE DE VERIFICACIÓN · Cobertura: Full (con brechas)
 
 |            | Critical | High | Medium | Low | Info |
 |---|---|---|---|---|---|
-| Abiertos | 0 | 0 | 0 | 4 | 2 |
-| Corregidos, a verificar | 0 | 0 | 4 | 1 | 0 |
+| Abiertos | 0 | 0 | 0 | 1 | 2 |
+| Corregidos, a verificar | 0 | 0 | 4 | 4 | 0 |
 | Riesgos aceptados | 0 | 0 | 0 | 0 | 0 |
+
+Delta vs R5 (app 0.15.0): se corrigieron **SEC-007** (canonical_url solo acepta http/https), **SEC-005** (CI con actions por SHA, `permissions: contents: read`, `persist-credentials: false`) y **SEC-006** parcial (verificación SHA-256 del runtime en build.sh + topes de versión en requirements; el lockfile con hashes de dependencias queda pendiente). Abierto solo SEC-004 (Low) y SEC-008/009 (Info).
 
 Delta vs R4 (app 0.14.0): el setup del asistente de IA se movió a un **asistente de primera ejecución dentro de la app** (muestra el estado de Claude/Codex/Ollama, deja elegir e instala/conecta), y el instalador volvió a ser **silencioso**. Como la instalación del CLI corre con el usuario (no elevada), **SEC-011 se cierra de nuevo** y sale de riesgos aceptados. SEC-001/SEC-002 siguen a verificar; SEC-003 verificado en parte. (Aparte, arreglo funcional no-seguridad: `codex exec` ahora detecta flags por versión, por el error `unexpected argument '-a'`.)
 
@@ -21,23 +23,6 @@ Delta vs R2: se corrigieron SEC-001 (filtro `safe_md` global), SEC-003 (rutas co
 - **Cómo corregirlo:** `~/.lazarus/claude-work` con permisos 700 y chequeo de dueño.
 - **Visto por primera vez:** R1
 
-### SEC-005 · Low · CI: actions sin fijar por hash, permisos del token por defecto y credenciales persistidas en el checkout
-- **Dónde:** .github/workflows/tests.yml
-- **Categoría:** A03:2025 · CWE-829 · Confianza: Confirmed
-- **Cómo corregirlo:** Fijar actions por SHA, `permissions: contents: read`, `persist-credentials: false`.
-- **Visto por primera vez:** R1
-
-### SEC-006 · Low · Build sin versiones fijas: dependencias con `>=` sin lockfile ni hashes, y Python embebido sin verificar SHA-256
-- **Dónde:** installer/build.sh; requirements*.txt
-- **Categoría:** A03:2025 · CWE-494 · Confianza: Confirmed
-- **Cómo corregirlo:** Lockfile con hashes y verificación del SHA-256 del runtime.
-- **Visto por primera vez:** R1
-
-### SEC-007 · Low · Las URL de vacantes no se limitan a http/https antes de mostrarlas como enlace
-- **Dónde:** lazarus/normalize.py (canonical_url)
-- **Categoría:** A05:2025 · CWE-79 · Confianza: Needs check
-- **Cómo corregirlo:** Descartar o reescribir al guardar las URL cuyo esquema no sea http/https.
-- **Visto por primera vez:** R1
 
 ## Abiertos (Info)
 
@@ -54,6 +39,19 @@ Delta vs R2: se corrigieron SEC-001 (filtro `safe_md` global), SEC-003 (rutas co
 - **Visto por primera vez:** R1 · **Cumplimiento:** Datos personales (CV)
 
 ## Corregidos, a verificar
+
+### SEC-007 · Low · [Corregido en 0.15.0] Las URL de vacantes se limitan a http/https
+- **Qué cambió:** `normalize.canonical_url` devuelve "" para cualquier esquema que no sea http/https (`javascript:`, `data:`, `mailto:`, `ftp:`…), así no llega a un enlace clickeable. Cubierto por `tests/test_security.py::test_canonical_url_*`.
+- **Visto por primera vez:** R1 · **Corregido:** R6
+
+### SEC-005 · Low · [Corregido en 0.15.0] CI endurecido
+- **Qué cambió:** `.github/workflows/tests.yml` fija las actions por SHA completo (checkout@v4.2.2, setup-python@v5.3.0), agrega `permissions: contents: read` y `persist-credentials: false`.
+- **Visto por primera vez:** R1 · **Corregido:** R6
+
+### SEC-006 · Low · [Corregido parcial en 0.15.0] Integridad del build
+- **Qué cambió:** `installer/build.sh` verifica el SHA-256 del runtime embebido antes de empaquetar (`PY_SHA256`), y `requirements*.txt` ahora tienen topes de versión (`<major`) para evitar saltos no revisados. **Pendiente:** lockfile con hashes de todas las dependencias (`pip-compile --generate-hashes`), a correr en el entorno de build.
+- **Visto por primera vez:** R1 · **Corregido:** R6 (parcial)
+
 
 ### SEC-001 · Medium · [Corregido en 0.12.0] Salida del asistente renderizada sin filtrar (exfiltración del CV por imagen remota)
 - **Qué cambió:** Nuevo `safe_md()` en lazarus/ui.py que neutraliza la sintaxis de imágenes Markdown, aplicado como **punto de control único** vía `harden_markdown()`: parchea `st.markdown/info/success/warning/error/caption/write` al importar la UI, así ningún sink de salida del modelo queda sin filtrar (ni los futuros). El HTML crudo ya no se renderiza (no se usa `unsafe_allow_html` con texto del modelo; `chips()` escapa corchetes).

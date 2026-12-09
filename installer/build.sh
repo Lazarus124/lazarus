@@ -9,6 +9,8 @@ WORK="${1:-$HOME/lazarus-build}"
 PY_RELEASE="20261124"
 PY_VERSION="3.12.16"
 PY_URL="https://github.com/astral-sh/python-build-standalone/releases/download/${PY_RELEASE}/cpython-${PY_VERSION}%2B${PY_RELEASE}-x86_64-pc-windows-msvc-install_only.tar.gz"
+# SEC-006: hash esperado del runtime embebido. Si cambia PY_RELEASE/PY_VERSION, actualizar este valor.
+PY_SHA256="8152ff5b6c6c044ddbbaa3531dda59cb9ce5bd6cb670d4c9ac2e3ab91afa8778"
 VERSION="$(python3 -c "import re,sys;print(re.search(r'__version__ = \"(.+)\"', open(sys.argv[1]).read()).group(1))" "$ROOT/lazarus/__init__.py")"
 MAKENSIS="${MAKENSIS:-makensis}"
 
@@ -19,6 +21,8 @@ mkdir -p "$STAGE/app"
 
 echo "== Python ${PY_VERSION} para Windows"
 [ -f "$WORK/py.tar.gz" ] || curl -fsSL -o "$WORK/py.tar.gz" "$PY_URL"
+echo "== Verificando integridad del runtime (SHA-256)"
+echo "${PY_SHA256}  ${WORK}/py.tar.gz" | sha256sum -c -
 tar xzf "$WORK/py.tar.gz" -C "$STAGE"
 
 echo "== Librerías (wheels win_amd64 cp312)"

@@ -76,6 +76,11 @@ Qué hace la app y dónde (complementa el diagrama de arquitectura: aquel muestr
 | **Analizar** | Chequeo ATS · Mercado y sueldos |
 | **Asistente de IA** | Claude (`claude -p`) · ChatGPT/Codex (`codex exec`) · Ollama (HTTP local) |
 
+### Cambios de la versión 0.15.0
+
+- **Seguridad (ver FINDINGS.md):** SEC-007 — las URL de vacantes se limitan a http/https (se descartan esquemas como `javascript:`/`data:`); SEC-005 — el workflow de CI fija las actions por SHA, usa token de solo lectura y no persiste credenciales; SEC-006 (parcial) — el build verifica el SHA-256 del runtime embebido y las dependencias tienen topes de versión.
+- **Plan de pruebas** (`PLAN_PRUEBAS.md`): plan de auditoría funcional e integral para validar la app de punta a punta (regresión, funcional por sección, integración de proveedores y fuentes, instalador, seguridad, datos/privacidad y no funcional).
+
 ### Cambios de la versión 0.14.0
 
 - **Setup del asistente de IA como asistente de primera ejecución (wizard), dentro de la app.** El instalador vuelve a ser **silencioso** (ya no corta la barra de progreso con diálogos). Al abrir Lazarus por primera vez, si el asistente no está conectado, la pantalla de inicio te muestra el **estado de Claude / Codex / Ollama**, te deja **elegir** cuál usar y te guía para **instalarlo y conectarlo** ahí mismo. Como corre con tu usuario, el CLI queda en tu PATH (sin permisos de administrador) y cierra SEC-011.
