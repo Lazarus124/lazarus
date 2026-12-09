@@ -84,6 +84,17 @@ if state != "busy":
         st.session_state.pop("cvmedida_job", None)
         st.rerun()
 
+# ------------------------------------------------------------ ¿me postulé?
+track = app.db.one("SELECT status FROM job_tracking WHERE job_id = ?", (job_id,))
+applied = bool(track and track["status"] == "aplicado")
+if st.button("Marcada como «me postulé» — tocá para quitar" if applied else "Ya me postulé a esta posición",
+             type="primary" if applied else "secondary", icon=":material/send:", key=f"applied_{job_id}"):
+    app.set_status(job_id, None if applied else "aplicado")
+    st.toast("Quité la marca." if applied else "La marqué en «Mis postulaciones».", icon=":material/check_circle:")
+    st.rerun()
+if applied:
+    st.caption("Queda registrada en **Mis postulaciones**, con una copia de este CV en tu carpeta de aplicaciones.")
+
 # ------------------------------------------------------------ chequeo ATS
 section("¿Pasa el filtro ATS?", "fact_check",
         "Simula cómo un sistema ATS lee tu CV frente a esta postulación: puntaje, keywords que faltan y qué ajustar.")

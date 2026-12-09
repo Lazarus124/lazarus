@@ -76,6 +76,13 @@ Qué hace la app y dónde (complementa el diagrama de arquitectura: aquel muestr
 | **Analizar** | Chequeo ATS · Mercado y sueldos |
 | **Asistente de IA** | Claude (`claude -p`) · ChatGPT/Codex (`codex exec`) · Ollama (HTTP local) |
 
+### Cambios de la versión 0.17.0
+
+- **Vacantes recomendadas más claras.** La tabla de arriba es el centro: **Abrir** va directo a la publicación y, al tocar una fila, se muestra el **detalle de esa sola posición** (por qué, empresa, CV a medida, carta, entrevista). Se quitó la larga lista de tarjetas de abajo.
+- **Los números ahora cierran.** El resumen reconcilia todo: encontradas = analizadas + las que no se analizaron, con el desglose de por qué no se analizaron (descartadas por prefiltro/tope, no eran vacantes, no se pudieron leer, en revisión). Y se aclara que la tabla muestra las que pasan los filtros.
+- **«Me postulé» en CV a medida.** Botón para marcar que te postulaste a esa posición; queda en «Mis postulaciones» con una copia del CV en tu carpeta de aplicaciones.
+- **Firma de código (opcional) en el build.** Para evitar el aviso de SmartScreen («editor desconocido»), el instalador se puede firmar con un certificado Authenticode (`SIGN_PFX`); sin certificado, el build no cambia.
+
 ### Cambios de la versión 0.16.0
 
 - **Aplicar las sugerencias del ATS al CV, con tu confirmación.** En CV a medida, debajo del chequeo ATS, Lazarus lista las keywords que faltan y te pregunta cuáles **realmente tenés** (con un detalle opcional). Al aplicar, regenera el CV a medida incorporándolas con tus palabras —sin inventar experiencia— y podés volver a chequear el ATS para ver el nuevo puntaje.

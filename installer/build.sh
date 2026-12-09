@@ -51,5 +51,21 @@ echo "== Instalador ${VERSION}"
 mkdir -p "$ROOT/dist"
 OUT="$WORK/Lazarus-Setup-${VERSION}.exe"
 ( cd "$ROOT/installer" && "$MAKENSIS" -V2 -DVERSION="$VERSION" -DPAYLOAD="$WORK/payload.zip" -DOUTFILE="$OUT" lazarus.nsi )
+
+# Firma de código (opcional). Evita el aviso de SmartScreen "editor desconocido".
+# Requiere un certificado Authenticode. En Linux/CI se firma con osslsigncode:
+#   export SIGN_PFX=/ruta/cert.pfx SIGN_PASS='clave'
+# Sin SIGN_PFX, el build sigue igual (instalador sin firmar).
+if [ -n "${SIGN_PFX:-}" ]; then
+  if command -v osslsigncode >/dev/null 2>&1; then
+    echo "== Firmando el instalador"
+    osslsigncode sign -pkcs12 "$SIGN_PFX" -pass "${SIGN_PASS:-}" \
+      -n "Lazarus" -i "https://github.com/Lazarus124/lazarus" \
+      -t "http://timestamp.digicert.com" -in "$OUT" -out "$OUT.signed" && mv "$OUT.signed" "$OUT"
+  else
+    echo "!! SIGN_PFX definido pero no encuentro osslsigncode; el instalador queda SIN firmar." >&2
+  fi
+fi
+
 cp "$OUT" "$ROOT/dist/"
 ls -lh "$ROOT/dist/Lazarus-Setup-${VERSION}.exe"

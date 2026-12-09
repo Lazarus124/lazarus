@@ -77,15 +77,24 @@ if sid:
                           file_name=f"lazarus_busqueda_{sid}.zip", mime="application/zip",
                           help="Descarga un informe de esta búsqueda para soporte: qué se buscó, en qué fuentes, qué llegó y los errores.")
     cnt = app.search_counts(sid)
-    resumen = f"**Se encontraron {cnt['found']} vacantes.** Se analizaron {cnt['analyzed']}"
-    if cnt["skipped"]:
-        resumen += f" · {cnt['skipped']} omitidas"
-    if cnt["pending"]:
-        resumen += f" · {cnt['pending']} en revisión"
-    st.markdown(resumen + ".")
+    found, analyzed = cnt["found"], cnt["analyzed"]
+    st.markdown(f"**Se encontraron {found} vacantes.** Se analizaron {analyzed}.")
+    not_analyzed = found - analyzed
+    if not_analyzed > 0:
+        partes = []
+        if cnt["skipped"]:
+            partes.append(f"{cnt['skipped']} descartadas por el prefiltro o el tope de análisis")
+        if cnt["not_job"]:
+            partes.append(f"{cnt['not_job']} que no eran vacantes reales")
+        if cnt["failed"]:
+            partes.append(f"{cnt['failed']} que no se pudieron leer")
+        if cnt["pending"]:
+            partes.append(f"{cnt['pending']} en revisión")
+        st.caption(f"{not_analyzed} no se analizaron" + (f": {'; '.join(partes)}." if partes else "."))
     if cnt["analyzed"]:
         hi = f" ({cnt['affinity_high']} con afinidad alta ≥60%)" if cnt["affinity_high"] else ""
-        st.markdown(f"Tu perfil tiene afinidad (≥40%) con **{cnt['with_affinity']}** de ellas{hi}.")
+        st.markdown(f"Tu perfil tiene afinidad (≥40%) con **{cnt['with_affinity']}** de ellas{hi}. "
+                    "La tabla de abajo muestra las que pasan los filtros actuales.")
     if cnt["analyzed"] and cnt["with_affinity"] == 0:
         st.warning("Ninguna vacante supera el 40% de afinidad con tu perfil. Conviene reforzar tu CV/perfil antes de "
                    "postularte: sumá skills, certificaciones o proyectos de los puestos que buscás. En **Mi CV → "
@@ -161,7 +170,8 @@ table = pd.DataFrame([{
     "Enlace": r["url"],
     "Portal": where(r["source"]),
 } for r in rows])
-st.caption(f"{len(rows)} posiciones · seleccioná filas (casillas a la izquierda) para eliminarlas de tus búsquedas.")
+st.caption(f"{len(rows)} posiciones con los filtros actuales · **Abrir** va directo a la publicación · "
+           "tocá una fila para ver su detalle · marcá varias (casillas) para eliminarlas.")
 event = st.dataframe(table, hide_index=True, use_container_width=True, on_select="rerun",
              selection_mode="multi-row", key=f"tbl_{sid}",
              column_config={"Afinidad": st.column_config.ProgressColumn("Afinidad", min_value=0, max_value=100, format="%d", width="small"),
@@ -177,98 +187,105 @@ if sel:
         st.rerun()
     st.caption("Se ocultan de todas tus búsquedas. Para recuperarlas, activá «Mostrar las ocultas» en Filtros.")
 
-section("Por qué te recomendamos cada posición", "lightbulb")
-watch_tasks(app, [k for r in rows[:30] for k in (f"company:{r['job_id']}", f"cv:{r['job_id']}", f"verify:{r['job_id']}")])
-
-for r in rows[:30]:
+def render_detail(r: dict) -> None:
+    """Detalle de una sola posición (la seleccionada en la tabla): por qué, empresa, CV, acciones."""
     b = r["breakdown"]
     jid = r["job_id"]
-    flag = " · Cerrada" if r.get("closed") else ""
-    with st.expander(f"**{r['score']}** · {r['title']} · {r['company'] or '—'}{flag}",
-                     icon=":material/star:" if r.get("tracking") == "favorito" else ":material/work:"):
-        st.caption(" · ".join(x for x in (r["location"] or r["country"], MODALITY.get(r["modality"], ""),
-                                          age_label(r.get("posted_on")), f"Publicada en {where(r['source'])}") if x))
-        if r["source"].startswith("api:"):
-            st.markdown(f"Fuente: [{where(r['source'])}]({r['url']})")
-            if r.get("location_unconfirmed"):
-                st.caption("El portal no confirma los países habilitados. Verifica la ubicación en la publicación original.")
-        stats([("Requisitos", f"{b['required']:.0f} de 60"), ("Deseables", f"{b['nice']:.0f} de 15"),
-               ("Nivel de experiencia", f"{b['seniority']} de 15"), ("Ubicación", f"{b['location']} de 10")])
-        if not b.get("required_listed"):
-            st.caption("La posición no detalla requisitos: se usó un valor medio.")
-        st.markdown("**Cumples:** " + chips(b["skills_matched"], "green"))
-        st.markdown("**Te falta:** " + chips(b["skills_missing_required"], "red"))
-        if r["reasons"]:
-            st.markdown("**Por qué te conviene**\n" + "\n".join(f"- {x}" for x in r["reasons"]["reasons"]))
-            if r["reasons"]["risks"]:
-                st.markdown("**A tener en cuenta**\n" + "\n".join(f"- {x}" for x in r["reasons"]["risks"]))
-        elif st.button("Explicar por qué", key=f"exp{r['match_id']}", icon=":material/auto_awesome:"):
-            try:
-                app.explain([r["match_id"]])
-                st.rerun()
-            except Exception as exc:  # noqa: BLE001
-                show_error(exc, "No se pudo generar la explicación")
-
-        tracking_buttons(app, jid, r.get("tracking"), key=str(jid))
-        saved = st.session_state.get(f"saved_{jid}")
-        if saved:
-            st.success("Guardé una copia para esta postulación:\n" + "\n".join(f"- {f}" for f in saved))
-            if st.button("Abrir la carpeta de aplicaciones", key=f"open_{jid}"):
-                open_folder(app.applications_dir())
-        v1, v2 = st.columns([1, 3], vertical_alignment="center")
-        if v1.button("Verificar si sigue abierta", key=f"ver_{jid}", icon=":material/fact_check:"):
-            app.worker.submit_call("Verificando posición", f"verify:{jid}", app.verify_open, jid)
+    st.markdown(f"### {r['score']} · {r['title']} · {r['company'] or '—'}" + (" · Cerrada" if r.get("closed") else ""))
+    st.caption(" · ".join(x for x in (r["location"] or r["country"], MODALITY.get(r["modality"], ""),
+                                      age_label(r.get("posted_on")), f"Publicada en {where(r['source'])}") if x))
+    if r["source"].startswith("api:"):
+        st.markdown(f"Fuente: [{where(r['source'])}]({r['url']})")
+        if r.get("location_unconfirmed"):
+            st.caption("El portal no confirma los países habilitados. Verificá la ubicación en la publicación original.")
+    stats([("Requisitos", f"{b['required']:.0f} de 60"), ("Deseables", f"{b['nice']:.0f} de 15"),
+           ("Nivel de experiencia", f"{b['seniority']} de 15"), ("Ubicación", f"{b['location']} de 10")])
+    if not b.get("required_listed"):
+        st.caption("La posición no detalla requisitos: se usó un valor medio.")
+    st.markdown("**Cumplís:** " + chips(b["skills_matched"], "green"))
+    st.markdown("**Te falta:** " + chips(b["skills_missing_required"], "red"))
+    if r["reasons"]:
+        st.markdown("**Por qué te conviene**\n" + "\n".join(f"- {x}" for x in r["reasons"]["reasons"]))
+        if r["reasons"]["risks"]:
+            st.markdown("**A tener en cuenta**\n" + "\n".join(f"- {x}" for x in r["reasons"]["risks"]))
+    elif st.button("Explicar por qué", key=f"exp{r['match_id']}", icon=":material/auto_awesome:"):
+        try:
+            app.explain([r["match_id"]])
             st.rerun()
-        vt = app.worker.latest_for_key(f"verify:{jid}")
-        if vt and vt.active:
-            v2.info("Verificando...")
-        elif vt and vt.status == "done":
-            (v2.warning if vt.result["closed"] else v2.success)(vt.result["reason"])
-        elif vt and vt.status == "error":
-            v2.error(vt.error)
-        elif r.get("closed"):
-            v2.warning("Esta posición parece cerrada.")
+        except Exception as exc:  # noqa: BLE001
+            show_error(exc, "No se pudo generar la explicación")
 
-        st.markdown("#### Siguiente paso")
-        row = actions()
-        row.link_button("Ver la posición y postularme", r["url"], type="primary", icon=":material/open_in_new:")
-        cv_busy = (t := app.worker.latest_for_key(f"cv:{jid}")) is not None and t.active
-        cv_label = "Volver a preparar el CV" if app.get_tailored_cv(jid) else "CV para esta posición"
-        if row.button(cv_label, key=f"cvtop{jid}", disabled=cv_busy, icon=":material/description:"):
-            app.worker.submit_call("Preparando CV", f"cv:{jid}", app.tailor_cv, jid)
+    tracking_buttons(app, jid, r.get("tracking"), key=str(jid))
+    saved = st.session_state.get(f"saved_{jid}")
+    if saved:
+        st.success("Guardé una copia para esta postulación:\n" + "\n".join(f"- {f}" for f in saved))
+        if st.button("Abrir la carpeta de aplicaciones", key=f"open_{jid}"):
+            open_folder(app.applications_dir())
+    v1, v2 = st.columns([1, 3], vertical_alignment="center")
+    if v1.button("Verificar si sigue abierta", key=f"ver_{jid}", icon=":material/fact_check:"):
+        app.worker.submit_call("Verificando posición", f"verify:{jid}", app.verify_open, jid)
+        st.rerun()
+    vt = app.worker.latest_for_key(f"verify:{jid}")
+    if vt and vt.active:
+        v2.info("Verificando...")
+    elif vt and vt.status == "done":
+        (v2.warning if vt.result["closed"] else v2.success)(vt.result["reason"])
+    elif vt and vt.status == "error":
+        v2.error(vt.error)
+    elif r.get("closed"):
+        v2.warning("Esta posición parece cerrada.")
+
+    st.markdown("#### Siguiente paso")
+    row = actions()
+    row.link_button("Ver la posición y postularme", r["url"], type="primary", icon=":material/open_in_new:")
+    cv_busy = (t := app.worker.latest_for_key(f"cv:{jid}")) is not None and t.active
+    cv_label = "Volver a preparar el CV" if app.get_tailored_cv(jid) else "CV para esta posición"
+    if row.button(cv_label, key=f"cvtop{jid}", disabled=cv_busy, icon=":material/description:"):
+        app.worker.submit_call("Preparando CV", f"cv:{jid}", app.tailor_cv, jid)
+        st.rerun()
+    if row.button("Carta de presentación", key=f"carta{r['match_id']}", icon=":material/edit_note:"):
+        st.session_state["letter_match_id"] = r["match_id"]
+        st.switch_page("views/4_Carta.py")
+    if row.button("Preparar entrevista", key=f"int{jid}", icon=":material/forum:"):
+        st.session_state["interview_job"] = jid
+        st.switch_page("views/8_Entrevista.py")
+
+    st.divider()
+    research = app.get_company_research(r["company"])
+    state = task_box(app, f"company:{jid}", f"Investigando {r['company'] or 'la empresa'}")
+    if research:
+        with st.container(border=True):
+            render_research(research)
+    if state != "busy" and r["company"]:
+        if st.button("Actualizar investigación" if research else "Averiguar más sobre la empresa", key=f"co{jid}",
+                     icon=":material/apartment:"):
+            app.worker.submit_call(f"Investigando {r['company']}", f"company:{jid}", app.research_company, jid)
             st.rerun()
-        if row.button("Carta de presentación", key=f"carta{r['match_id']}", icon=":material/edit_note:"):
-            st.session_state["letter_match_id"] = r["match_id"]
-            st.switch_page("views/4_Carta.py")
-        if row.button("Preparar entrevista", key=f"int{jid}", icon=":material/forum:"):
-            st.session_state["interview_job"] = jid
-            st.switch_page("views/8_Entrevista.py")
+    elif not r["company"]:
+        st.caption("La posición no indica la empresa: no se puede investigar.")
 
-        # ---- empresa
-        st.divider()
-        research = app.get_company_research(r["company"])
-        state = task_box(app, f"company:{jid}", f"Investigando {r['company'] or 'la empresa'}")
-        if research:
-            with st.container(border=True):
-                render_research(research)
-        if state != "busy" and r["company"]:
-            if st.button("Actualizar investigación" if research else "Averiguar más sobre la empresa", key=f"co{jid}",
-                         icon=":material/apartment:"):
-                app.worker.submit_call(f"Investigando {r['company']}", f"company:{jid}", app.research_company, jid)
-                st.rerun()
-        elif not r["company"]:
-            st.caption("La posición no indica la empresa: no se puede investigar.")
+    tailored = app.get_tailored_cv(jid)
+    state = task_box(app, f"cv:{jid}", "Preparando tu CV para esta posición")
+    if tailored:
+        with st.container(border=True):
+            st.markdown("#### :material/description: CV para esta posición")
+            st.markdown(f"**{tailored.get('headline', '')}**")
+            if tailored.get("notes_for_user"):
+                st.markdown("\n".join(f"- {n}" for n in tailored["notes_for_user"]))
+            st.download_button("Descargar CV en Word", cv_to_docx(tailored), key=f"dlcv{jid}", icon=":material/download:",
+                               file_name=f"CV_{(r['company'] or 'posicion').replace(' ', '_')}.docx",
+                               mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+            st.caption("Revisalo antes de enviarlo. Se arma solo con datos de tu CV.")
 
-        # ---- CV a medida
-        tailored = app.get_tailored_cv(jid)
-        state = task_box(app, f"cv:{jid}", "Preparando tu CV para esta posición")
-        if tailored:
-            with st.container(border=True):
-                st.markdown(f"#### :material/description: CV para esta posición")
-                st.markdown(f"**{tailored.get('headline', '')}**")
-                if tailored.get("notes_for_user"):
-                    st.markdown("\n".join(f"- {n}" for n in tailored["notes_for_user"]))
-                st.download_button("Descargar CV en Word", cv_to_docx(tailored), key=f"dlcv{jid}", icon=":material/download:",
-                                   file_name=f"CV_{(r['company'] or 'posicion').replace(' ', '_')}.docx",
-                                   mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
-                st.caption("Revísalo antes de enviarlo. Se arma solo con datos de tu CV.")
+
+section("Detalle de la posición", "lightbulb")
+if len(sel) == 1 and sel[0] < len(rows):
+    r = rows[sel[0]]
+    watch_tasks(app, [f"company:{r['job_id']}", f"cv:{r['job_id']}", f"verify:{r['job_id']}"])
+    with st.container(border=True):
+        render_detail(r)
+elif len(sel) > 1:
+    st.caption("Elegí una sola fila para ver su detalle y preparar CV / carta / entrevista.")
+else:
+    st.caption("Tocá una fila de la tabla para ver por qué te la recomendamos y preparar CV, carta o entrevista. "
+               "Con **Abrir** vas directo a la publicación.")
