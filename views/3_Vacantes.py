@@ -1,5 +1,4 @@
 import json
-import pandas as pd
 import streamlit as st
 
 from lazarus.services import SOURCE_LABELS
@@ -161,32 +160,6 @@ if not rows:
 
 rows = [r for r in rows if r["score"] >= min_score]
 
-table = pd.DataFrame([{
-    "Afinidad": r["score"], "Puesto": r["title"], "Empresa": r["company"], "Ubicación": r["location"] or r["country"],
-    "Modalidad": MODALITY.get(r["modality"], "Sin dato") + (" · Part time" if r.get("employment_type") == "part_time" else ""),
-    "Nivel": SENIORITY.get(r["seniority"], "Sin dato"),
-    "Publicada": age_label(r.get("posted_on")),
-    "Estado": " · ".join(x for x in ("Cerrada" if r.get("closed") else "", TRACK_LABELS.get(r.get("tracking"), "")) if x),
-    "Enlace": r["url"],
-    "Portal": where(r["source"]),
-} for r in rows])
-st.caption(f"{len(rows)} posiciones con los filtros actuales · **Abrir** va directo a la publicación · "
-           "tocá una fila para ver su detalle · marcá varias (casillas) para eliminarlas.")
-event = st.dataframe(table, hide_index=True, use_container_width=True, on_select="rerun",
-             selection_mode="multi-row", key=f"tbl_{sid}",
-             column_config={"Afinidad": st.column_config.ProgressColumn("Afinidad", min_value=0, max_value=100, format="%d", width="small"),
-                            "Puesto": st.column_config.TextColumn(width="medium"),
-                            "Enlace": st.column_config.LinkColumn("Posición", display_text="Abrir", width="small")})
-sel = list(event.selection.rows) if getattr(event, "selection", None) else []
-if sel:
-    sel_ids = [rows[i]["job_id"] for i in sel if i < len(rows)]
-    if st.button(f"Eliminar {len(sel_ids)} vacante(s) seleccionada(s)", icon=":material/delete:", type="primary"):
-        app.hide_jobs(sel_ids)
-        st.toast(f"{len(sel_ids)} vacante(s) eliminada(s). No volverán a aparecer en tus búsquedas.",
-                 icon=":material/check_circle:")
-        st.rerun()
-    st.caption("Se ocultan de todas tus búsquedas. Para recuperarlas, activá «Mostrar las ocultas» en Filtros.")
-
 def render_detail(r: dict) -> None:
     """Detalle de una sola posición (la seleccionada en la tabla): por qué, empresa, CV, acciones."""
     b = r["breakdown"]
@@ -278,14 +251,38 @@ def render_detail(r: dict) -> None:
             st.caption("Revisalo antes de enviarlo. Se arma solo con datos de tu CV.")
 
 
-section("Detalle de la posición", "lightbulb")
-if len(sel) == 1 and sel[0] < len(rows):
-    r = rows[sel[0]]
-    watch_tasks(app, [f"company:{r['job_id']}", f"cv:{r['job_id']}", f"verify:{r['job_id']}"])
-    with st.container(border=True):
-        render_detail(r)
-elif len(sel) > 1:
-    st.caption("Elegí una sola fila para ver su detalle y preparar CV / carta / entrevista.")
-else:
-    st.caption("Tocá una fila de la tabla para ver por qué te la recomendamos y preparar CV, carta o entrevista. "
-               "Con **Abrir** vas directo a la publicación.")
+st.caption(f"{len(rows)} posiciones con los filtros actuales · tocá el **nombre del puesto** para ver su detalle · "
+           "**Abrir** va directo a la publicación · marcá las casillas para eliminar varias.")
+
+detail_job = st.session_state.get("vac_detail_job")
+marked: list[int] = []
+for r in rows:
+    jid = r["job_id"]
+    is_open = jid == detail_job
+    band = "green" if r["score"] >= 60 else "orange" if r["score"] >= 40 else "gray"
+    estado = " · ".join(x for x in ("Cerrada" if r.get("closed") else "", TRACK_LABELS.get(r.get("tracking"), "")) if x)
+    c = st.columns([0.4, 0.7, 5.3, 1.3], vertical_alignment="center")
+    if c[0].checkbox("eliminar", key=f"del_{sid}_{jid}", label_visibility="collapsed",
+                     help="Marcar para eliminar de tus búsquedas"):
+        marked.append(jid)
+    c[1].markdown(f":{band}-badge[{r['score']}]")
+    if c[2].button(r["title"] + (f"  ·  {estado}" if estado else ""), key=f"pick_{sid}_{jid}",
+                   type="primary" if is_open else "tertiary", use_container_width=True):
+        st.session_state["vac_detail_job"] = None if is_open else jid
+        st.rerun()
+    c[3].link_button("Abrir", r["url"], icon=":material/open_in_new:", use_container_width=True)
+    st.caption(" · ".join(x for x in (r["company"] or "—", r["location"] or r["country"] or "",
+                                      MODALITY.get(r["modality"], ""), SENIORITY.get(r["seniority"], ""),
+                                      age_label(r.get("posted_on")), where(r["source"])) if x))
+    if is_open:
+        watch_tasks(app, [f"company:{jid}", f"cv:{jid}", f"verify:{jid}"])
+        with st.container(border=True):
+            render_detail(r)
+
+if marked:
+    if st.button(f"Eliminar {len(marked)} vacante(s)", icon=":material/delete:", type="primary"):
+        app.hide_jobs(marked)
+        st.toast(f"{len(marked)} vacante(s) eliminada(s). No volverán a aparecer en tus búsquedas.",
+                 icon=":material/check_circle:")
+        st.rerun()
+    st.caption("Se ocultan de todas tus búsquedas. Para recuperarlas, activá «Mostrar las ocultas» en Filtros.")

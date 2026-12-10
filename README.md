@@ -76,6 +76,10 @@ Qué hace la app y dónde (complementa el diagrama de arquitectura: aquel muestr
 | **Analizar** | Chequeo ATS · Mercado y sueldos |
 | **Asistente de IA** | Claude (`claude -p`) · ChatGPT/Codex (`codex exec`) · Ollama (HTTP local) |
 
+### Cambios de la versión 0.18.0
+
+- **Vacantes recomendadas: un clic en el nombre del puesto abre su detalle** justo debajo (antes había que tocar la casilla). La tabla pasó a ser una lista donde cada puesto es un botón; la afinidad se muestra con un color (verde ≥60, naranja ≥40), **Abrir** va a la publicación y las casillas de la izquierda siguen para eliminar varias a la vez.
+
 ### Cambios de la versión 0.17.0
 
 - **Vacantes recomendadas más claras.** La tabla de arriba es el centro: **Abrir** va directo a la publicación y, al tocar una fila, se muestra el **detalle de esa sola posición** (por qué, empresa, CV a medida, carta, entrevista). Se quitó la larga lista de tarjetas de abajo.
